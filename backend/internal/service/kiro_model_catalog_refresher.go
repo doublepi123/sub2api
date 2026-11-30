@@ -124,13 +124,23 @@ func (r *KiroModelCatalogRefresher) run(ctx context.Context, load func(context.C
 }
 
 func (r *KiroModelCatalogRefresher) due(account *Account, catalog kiro.ModelCatalog, now time.Time) bool {
-	next, nextErr := time.Parse(time.RFC3339Nano, catalog.NextAttemptAt)
-	if nextErr == nil && now.Before(next) {
-		return false
+	attemptScope := catalog.LastAttemptScopeFingerprint
+	if attemptScope == "" {
+		attemptScope = catalog.ScopeFingerprint
 	}
+	next, nextErr := time.Parse(time.RFC3339Nano, catalog.NextAttemptAt)
 	id := account.ID
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if attemptScope != "" && attemptScope != account.kiroCatalogScopeFingerprint() {
+		delete(r.attempts, id)
+		delete(r.failures, id)
+		delete(r.retryAfter, id)
+		return true
+	}
+	if nextErr == nil && now.Before(next) {
+		return false
+	}
 	at, _ := time.Parse(time.RFC3339Nano, catalog.LastAttemptAt)
 	if r.attempts[id].After(at) {
 		at = r.attempts[id]

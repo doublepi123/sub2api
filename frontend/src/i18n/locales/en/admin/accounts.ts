@@ -241,6 +241,8 @@ export default {
         socialHint: 'Paste the refresh token exported after signing into Kiro with Google. Access token and profile ARN can be omitted and will be filled in on refresh.',
         credentialsRequired: 'Refresh token, client ID, and client secret are required',
         socialCredentialsRequired: 'Refresh token is required',
+        reauthSocialHint: 'Paste a new refresh token from your Kiro social login.',
+        reauthBuilderHint: 'Paste a new Kiro Builder ID refresh token. Fill both client fields if you registered a new client.',
         editSecretsHint: 'Secret values are hidden. Leave a secret field empty to retain its current value.',
         socialAccountHint: 'This account uses Google sign-in, so client ID and client secret are not required.'
       },

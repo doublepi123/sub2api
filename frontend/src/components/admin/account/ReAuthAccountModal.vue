@@ -22,7 +22,9 @@
                     ? 'from-purple-500 to-purple-600'
                     : isGrok
                       ? 'from-zinc-700 to-zinc-900'
-                      : 'from-orange-500 to-orange-600'
+                      : isKiro
+                        ? 'from-cyan-500 to-cyan-600'
+                        : 'from-orange-500 to-orange-600'
             ]"
           >
             <Icon name="sparkles" size="md" class="text-white" />
@@ -41,7 +43,9 @@
                       ? t('admin.accounts.antigravityAccount')
                       : isGrok
                         ? t('admin.accounts.grokAccount')
-                        : t('admin.accounts.claudeCodeAccount')
+                        : isKiro
+                          ? 'Kiro'
+                          : t('admin.accounts.claudeCodeAccount')
               }}
             </span>
           </div>
@@ -120,7 +124,26 @@
         </div>
       </div>
 
+      <form v-if="isKiro" id="kiro-reauth-form" class="space-y-4" @submit.prevent="handleKiroReauth">
+        <p class="input-hint">{{ t(kiroUsesBuilderId ? 'admin.accounts.kiro.reauthBuilderHint' : 'admin.accounts.kiro.reauthSocialHint') }}</p>
+        <label class="block">
+          <span class="input-label">{{ t('admin.accounts.kiro.refreshToken') }}</span>
+          <input v-model="kiroRefreshToken" type="password" required autocomplete="new-password" class="input font-mono" />
+        </label>
+        <div v-if="kiroUsesBuilderId" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label class="block">
+            <span class="input-label">{{ t('admin.accounts.kiro.clientId') }}</span>
+            <input v-model="kiroClientId" type="password" autocomplete="new-password" class="input font-mono" />
+          </label>
+          <label class="block">
+            <span class="input-label">{{ t('admin.accounts.kiro.clientSecret') }}</span>
+            <input v-model="kiroClientSecret" type="password" autocomplete="new-password" class="input font-mono" />
+          </label>
+        </div>
+        <p v-if="kiroError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ kiroError }}</p>
+      </form>
       <OAuthAuthorizationFlow
+        v-else
         ref="oauthFlowRef"
         :add-method="addMethod"
         :auth-url="currentAuthUrl"
@@ -152,7 +175,16 @@
           {{ t('common.cancel') }}
         </button>
         <button
-          v-if="isManualInputMethod"
+          v-if="isKiro"
+          type="submit"
+          form="kiro-reauth-form"
+          :disabled="!canSubmitKiro"
+          class="btn btn-primary"
+        >
+          {{ t(kiroSubmitting ? 'admin.accounts.oauth.verifying' : 'admin.accounts.oauth.completeAuth') }}
+        </button>
+        <button
+          v-else-if="isManualInputMethod"
           type="button"
           :disabled="!canExchangeCode"
           class="btn btn-primary"
@@ -204,6 +236,7 @@ import { useGeminiOAuth } from '@/composables/useGeminiOAuth'
 import { useAntigravityOAuth } from '@/composables/useAntigravityOAuth'
 import { useGrokOAuth } from '@/composables/useGrokOAuth'
 import type { Account } from '@/types'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import OAuthAuthorizationFlow from '@/components/account/OAuthAuthorizationFlow.vue'
@@ -254,6 +287,43 @@ const isGemini = computed(() => props.account?.platform === 'gemini')
 const isAnthropic = computed(() => props.account?.platform === 'anthropic')
 const isAntigravity = computed(() => props.account?.platform === 'antigravity')
 const isGrok = computed(() => props.account?.platform === 'grok')
+const isKiro = computed(() => props.account?.platform === 'kiro')
+const kiroRefreshToken = ref('')
+const kiroClientId = ref('')
+const kiroClientSecret = ref('')
+const kiroSubmitting = ref(false)
+const kiroError = ref('')
+const kiroUsesBuilderId = computed(() => {
+  const method = props.account?.credentials?.auth_method
+  if (method === 'social' || method === 'google' || method === 'github') return false
+  const statuses = props.account?.credentials_status
+  return method === 'idc' || method === 'builder_id' || method === 'builder-id' || method === 'builderid' || Boolean(statuses?.has_client_id || props.account?.credentials?.client_id)
+})
+const canSubmitKiro = computed(() => Boolean(kiroRefreshToken.value.trim()) && !kiroSubmitting.value && (
+  !kiroUsesBuilderId.value || Boolean(kiroClientId.value.trim()) === Boolean(kiroClientSecret.value.trim())
+))
+
+const handleKiroReauth = async () => {
+  const account = props.account
+  if (account?.platform !== 'kiro' || !canSubmitKiro.value) return
+  const credentials: Record<string, unknown> = { refresh_token: kiroRefreshToken.value.trim() }
+  if (kiroUsesBuilderId.value && kiroClientId.value.trim()) {
+    credentials.client_id = kiroClientId.value.trim()
+    credentials.client_secret = kiroClientSecret.value.trim()
+  }
+  kiroSubmitting.value = true
+  kiroError.value = ''
+  try {
+    const updated = await adminAPI.accounts.applyOAuthCredentials(account.id, { type: 'oauth', credentials })
+    appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
+    emit('reauthorized', updated)
+    handleClose()
+  } catch (error: unknown) {
+    kiroError.value = extractApiErrorMessage(error, t('admin.accounts.oauth.authFailed'))
+  } finally {
+    kiroSubmitting.value = false
+  }
+}
 
 /**
  * Grok reauth default tab (password auth is hidden):
@@ -352,6 +422,10 @@ watch(
 
 // Methods
 const resetState = () => {
+  kiroRefreshToken.value = ''
+  kiroClientId.value = ''
+  kiroClientSecret.value = ''
+  kiroError.value = ''
   addMethod.value = 'oauth'
   geminiOAuthType.value = 'code_assist'
   claudeOAuth.resetState()

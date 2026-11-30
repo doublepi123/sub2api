@@ -454,6 +454,8 @@ export default {
         socialHint: '填写 Kiro 通过 Google 登录后导出的 Refresh Token。Access Token 和 Profile ARN 可留空，服务端刷新时会回填。',
         credentialsRequired: 'Refresh Token、Client ID 和 Client Secret 均为必填项',
         socialCredentialsRequired: 'Refresh Token 为必填项',
+        reauthSocialHint: '粘贴通过 Kiro 社交账号登录获取的新 Refresh Token。',
+        reauthBuilderHint: '粘贴新的 Kiro Builder ID Refresh Token。如果重新注册了客户端，请同时填写两项客户端凭据。',
         editSecretsHint: '敏感字段不会回显；留空表示保留当前值。',
         socialAccountHint: '当前账号使用 Google 登录，不需要 Client ID 和 Client Secret。'
       },

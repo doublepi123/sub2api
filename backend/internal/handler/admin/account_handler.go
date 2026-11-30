@@ -1662,6 +1662,26 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 		return
 	}
 
+	if existing.Platform == service.PlatformKiro {
+		refreshToken, _ := req.Credentials["refresh_token"].(string)
+		if req.Type != service.AccountTypeOAuth || strings.TrimSpace(refreshToken) == "" {
+			response.BadRequest(c, "Kiro reauthorization requires a refresh token")
+			return
+		}
+		if h.kiroTokenRefresher == nil {
+			response.InternalError(c, "Kiro token refresher is not configured")
+			return
+		}
+		candidate := *existing
+		candidate.Credentials = service.MergeCredentials(existing.Credentials, req.Credentials)
+		refreshed, refreshErr := h.kiroTokenRefresher.Refresh(ctx, &candidate)
+		if refreshErr != nil {
+			response.BadRequest(c, "Could not refresh the new Kiro authorization")
+			return
+		}
+		req.Credentials = refreshed
+	}
+
 	// Re-auth only returns authentication fields. Preserve account configuration
 	// stored alongside them (for example model_mapping), while allowing the new
 	// OAuth values to replace their existing counterparts.

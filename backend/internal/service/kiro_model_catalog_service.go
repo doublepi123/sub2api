@@ -57,6 +57,14 @@ func (s *AccountUsageService) RefreshKiroModelCatalog(ctx context.Context, accou
 	now := time.Now().UTC()
 	catalog.WriteVersion = previousWriteVersion + 1
 	catalog.LastAttemptAt = now.Format(time.RFC3339Nano)
+	attemptScope := catalog.LastAttemptScopeFingerprint
+	if attemptScope == "" {
+		attemptScope = catalog.ScopeFingerprint
+	}
+	if attemptScope != "" && attemptScope != fingerprint {
+		catalog.ConsecutiveFailures = 0
+	}
+	catalog.LastAttemptScopeFingerprint = fingerprint
 	if probeErr == nil {
 		catalog.SchemaVersion = kiro.CatalogSchemaVersion
 		catalog.Source = kiro.CatalogSource

@@ -27,17 +27,18 @@ const (
 )
 
 type ModelCatalog struct {
-	WriteVersion        int64        `json:"write_version,omitempty"`
-	SchemaVersion       int          `json:"schema_version"`
-	Source              string       `json:"source"`
-	State               CatalogState `json:"state"`
-	ModelIDs            []string     `json:"model_ids"`
-	ScopeFingerprint    string       `json:"scope_fingerprint"`
-	LastSuccessAt       string       `json:"last_success_at"`
-	LastAttemptAt       string       `json:"last_attempt_at"`
-	LastErrorCode       string       `json:"last_error_code"`
-	ConsecutiveFailures int          `json:"consecutive_failures,omitempty"`
-	NextAttemptAt       string       `json:"next_attempt_at,omitempty"`
+	WriteVersion                int64        `json:"write_version,omitempty"`
+	SchemaVersion               int          `json:"schema_version"`
+	Source                      string       `json:"source"`
+	State                       CatalogState `json:"state"`
+	ModelIDs                    []string     `json:"model_ids"`
+	ScopeFingerprint            string       `json:"scope_fingerprint"`
+	LastSuccessAt               string       `json:"last_success_at"`
+	LastAttemptAt               string       `json:"last_attempt_at"`
+	LastAttemptScopeFingerprint string       `json:"last_attempt_scope_fingerprint,omitempty"`
+	LastErrorCode               string       `json:"last_error_code"`
+	ConsecutiveFailures         int          `json:"consecutive_failures,omitempty"`
+	NextAttemptAt               string       `json:"next_attempt_at,omitempty"`
 }
 
 // CatalogNextAttempt returns the earliest time a new probe may run, and whether
