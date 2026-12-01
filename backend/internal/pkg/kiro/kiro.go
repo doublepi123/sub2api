@@ -77,6 +77,13 @@ func SocialRefreshURL(region string) string {
 	return "https://prod." + region + ".auth.desktop.kiro.dev/refreshToken"
 }
 
+// SocialTokenURL exchanges a Google sign-in authorization code. Refresh uses
+// SocialRefreshURL; the two paths are not interchangeable.
+func SocialTokenURL(region string) string {
+	region = normalizedRegion(region)
+	return "https://prod." + region + ".auth.desktop.kiro.dev/oauth/token"
+}
+
 func normalizedRegion(region string) string {
 	if region = strings.TrimSpace(region); region != "" {
 		return region

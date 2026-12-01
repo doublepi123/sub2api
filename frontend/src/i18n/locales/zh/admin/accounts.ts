@@ -442,6 +442,11 @@ export default {
         'standard-tier 且未自动返回 project_id 的 Antigravity 账号需要填写用户自带 GCP project。',
       kiro: {
         authMethod: '登录方式',
+        entryMethod: '授权方式',
+        browserAuth: '浏览器授权',
+        pasteCredentials: '粘贴凭据',
+        browserHint: '下一步会生成 AWS Builder ID 授权页。登录后浏览器会跳到 http://127.0.0.1:19876/oauth/callback，这个页面打不开，把地址栏里的整段链接贴回来即可。',
+        socialBrowserHint: '下一步会打开 Kiro 的 Google 登录页。登录后浏览器会跳到 http://localhost:3128，这个页面打不开，把地址栏里的整段链接贴回来即可。',
         builderId: 'AWS Builder ID',
         social: 'Google 登录',
         accessToken: 'Access Token（可选）',
@@ -1577,6 +1582,54 @@ export default {
               '找不到所选代理。请选择可用代理后重试。'
           },
           oauthOnlyHint: '首版 Grok 支持仅包含 OAuth 订阅的 Responses API 文本/推理转发。'
+        },
+        kiro: {
+          title: 'Kiro Builder ID 授权',
+          followSteps: '请按照以下步骤，用浏览器完成 AWS Builder ID 授权：',
+          step1GenerateUrl: '生成授权链接',
+          generateAuthUrl: '生成授权链接',
+          step2OpenUrl: '在浏览器中打开链接并登录',
+          openUrlDesc: '在新标签页打开授权链接，使用 AWS Builder ID 登录并同意授权。',
+          importantNotice: '授权完成后，浏览器会跳到 http://127.0.0.1:19876/oauth/callback。页面无法打开是正常的，请复制地址栏中的完整链接。',
+          step3EnterCode: '粘贴回调链接',
+          authCodeDesc: '把地址栏中的完整回调链接粘贴到这里：',
+          authCode: '回调链接或 Code',
+          authCodePlaceholder: 'http://127.0.0.1:19876/oauth/callback?code=...&state=...',
+          authCodeHint: '可以粘贴完整链接、查询字符串，或只粘贴 code。链接里的 state 会自动识别。',
+          failedToGenerateUrl: '生成 Kiro 授权链接失败',
+          missingExchangeParams: '缺少授权码或 OAuth 会话',
+          failedToExchangeCode: 'Kiro 授权码兑换失败',
+          errors: {
+            KIRO_OAUTH_INVALID_REGION: 'Kiro 区域无效。请使用类似 us-east-1 的区域名。',
+            KIRO_OAUTH_REGISTER_FAILED: '注册 Kiro 授权客户端失败。请检查网络或代理后重试。',
+            KIRO_OAUTH_EXCHANGE_FAILED: '兑换 Kiro 授权码失败。请重新生成授权链接，并粘贴最新的回调链接。',
+            KIRO_OAUTH_SESSION_NOT_FOUND: 'Kiro 授权会话不存在或已过期。请重新生成授权链接。',
+            KIRO_OAUTH_SESSION_ALREADY_USED: '这个授权会话已经使用过。请重新生成授权链接。',
+            KIRO_OAUTH_INVALID_STATE: '回调链接的 state 与当前授权会话不匹配。请粘贴同一次生成的链接。',
+            KIRO_OAUTH_STATE_REQUIRED: '回调链接缺少 state。请粘贴完整链接，不要只粘贴 code。',
+            KIRO_OAUTH_CODE_REQUIRED: '缺少 Kiro 授权码。请粘贴完整回调链接。',
+            KIRO_OAUTH_NO_ACCESS_TOKEN: 'Kiro 没有返回 access token。请重新授权。',
+            KIRO_OAUTH_NO_REFRESH_TOKEN: 'Kiro 没有返回 refresh token。请重新授权。',
+            KIRO_OAUTH_PROXY_NOT_AVAILABLE: '无法查询所选代理。请检查代理后重试。',
+            KIRO_OAUTH_PROXY_NOT_FOUND: '找不到所选代理。请换一个代理后重试。',
+            KIRO_OAUTH_PROXY_INVALID: '代理地址无效。',
+            KIRO_OAUTH_PROXY_LOOKUP_FAILED: '查询代理失败，请稍后重试。',
+            KIRO_OAUTH_INVALID_AUTH_METHOD: 'Kiro 登录方式无效。'
+          }
+        },
+        kiroSocial: {
+          title: 'Kiro Google 登录',
+          followSteps: '请按照以下步骤，用浏览器完成 Google 登录：',
+          step1GenerateUrl: '生成登录链接',
+          generateAuthUrl: '生成登录链接',
+          step2OpenUrl: '在浏览器中打开链接并登录 Google',
+          openUrlDesc: '在新标签页打开登录链接，选择 Google 账号并同意授权。',
+          importantNotice: '登录完成后，浏览器会跳到 http://localhost:3128。页面无法打开是正常的，请复制地址栏中的完整链接。',
+          step3EnterCode: '粘贴回调链接',
+          authCodeDesc: '把地址栏中的完整回调链接粘贴到这里：',
+          authCode: '回调链接或 Code',
+          authCodePlaceholder: 'http://localhost:3128/?code=...&state=...',
+          authCodeHint: '可以粘贴完整链接、查询字符串，或只粘贴 code。链接里的 state 会自动识别。'
         },
         // Gemini specific
         gemini: {

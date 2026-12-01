@@ -921,6 +921,7 @@ var ProviderSet = wire.NewSet(
 	ProvideOpenAIOAuthService,
 	ProvideGrokOAuthService,
 	wire.Bind(new(GrokOAuthTokenService), new(*GrokOAuthService)),
+	NewKiroOAuthService,
 	NewGeminiOAuthService,
 	ProvideGeminiCachedContentService,
 	NewGeminiQuotaService,

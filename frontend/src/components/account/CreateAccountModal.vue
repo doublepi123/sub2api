@@ -326,35 +326,69 @@
           </div>
         </div>
 
+        <div>
+          <label class="input-label">{{ t('admin.accounts.kiro.entryMethod') }}</label>
+          <div class="mt-2 flex rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
+            <button
+              type="button"
+              data-testid="kiro-entry-browser"
+              @click="kiroEntryMethod = 'browser'"
+              :class="[
+                'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-all',
+                kiroEntryMethod === 'browser'
+                  ? 'bg-white text-cyan-700 shadow-sm dark:bg-dark-600 dark:text-cyan-300'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+              ]"
+            >
+              {{ t('admin.accounts.kiro.browserAuth') }}
+            </button>
+            <button
+              type="button"
+              data-testid="kiro-entry-paste"
+              @click="kiroEntryMethod = 'paste'"
+              :class="[
+                'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-all',
+                kiroEntryMethod === 'paste'
+                  ? 'bg-white text-cyan-700 shadow-sm dark:bg-dark-600 dark:text-cyan-300'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+              ]"
+            >
+              {{ t('admin.accounts.kiro.pasteCredentials') }}
+            </button>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label class="input-label">{{ t('admin.accounts.kiro.accessToken') }}</label>
-            <input v-model="kiroAccessToken" data-testid="kiro-access-token" type="password" class="input font-mono" autocomplete="new-password" data-1p-ignore />
-          </div>
-          <div>
-            <label class="input-label">{{ t('admin.accounts.kiro.refreshToken') }}</label>
-            <input v-model="kiroRefreshToken" data-testid="kiro-refresh-token" type="password" required class="input font-mono" autocomplete="new-password" data-1p-ignore />
-          </div>
-          <template v-if="kiroAuthMethod === 'idc'">
+          <template v-if="kiroShowsManualCredentials">
             <div>
-              <label class="input-label">{{ t('admin.accounts.kiro.clientId') }}</label>
-              <input v-model="kiroClientId" data-testid="kiro-client-id" type="password" required class="input font-mono" autocomplete="new-password" data-1p-ignore />
+              <label class="input-label">{{ t('admin.accounts.kiro.accessToken') }}</label>
+              <input v-model="kiroAccessToken" data-testid="kiro-access-token" type="password" class="input font-mono" autocomplete="new-password" data-1p-ignore />
             </div>
             <div>
-              <label class="input-label">{{ t('admin.accounts.kiro.clientSecret') }}</label>
-              <input v-model="kiroClientSecret" data-testid="kiro-client-secret" type="password" required class="input font-mono" autocomplete="new-password" data-1p-ignore />
+              <label class="input-label">{{ t('admin.accounts.kiro.refreshToken') }}</label>
+              <input v-model="kiroRefreshToken" data-testid="kiro-refresh-token" type="password" required class="input font-mono" autocomplete="new-password" data-1p-ignore />
+            </div>
+            <template v-if="kiroAuthMethod === 'idc'">
+              <div>
+                <label class="input-label">{{ t('admin.accounts.kiro.clientId') }}</label>
+                <input v-model="kiroClientId" data-testid="kiro-client-id" type="password" required class="input font-mono" autocomplete="new-password" data-1p-ignore />
+              </div>
+              <div>
+                <label class="input-label">{{ t('admin.accounts.kiro.clientSecret') }}</label>
+                <input v-model="kiroClientSecret" data-testid="kiro-client-secret" type="password" required class="input font-mono" autocomplete="new-password" data-1p-ignore />
+              </div>
+            </template>
+            <div>
+              <label class="input-label">{{ t('admin.accounts.kiro.profileArn') }}</label>
+              <input v-model="kiroProfileArn" data-testid="kiro-profile-arn" type="text" :required="kiroAuthMethod === 'idc'" class="input font-mono" />
             </div>
           </template>
           <div>
             <label class="input-label">{{ t('admin.accounts.kiro.region') }}</label>
             <input v-model="kiroRegion" data-testid="kiro-region" type="text" required class="input font-mono" />
           </div>
-          <div>
-            <label class="input-label">{{ t('admin.accounts.kiro.profileArn') }}</label>
-            <input v-model="kiroProfileArn" data-testid="kiro-profile-arn" type="text" :required="kiroAuthMethod === 'idc'" class="input font-mono" />
-          </div>
         </div>
-        <p class="input-hint">{{ kiroAuthMethod === 'social' ? t('admin.accounts.kiro.socialHint') : t('admin.accounts.kiro.builderIdHint') }}</p>
+        <p class="input-hint">{{ kiroFormHint }}</p>
       </div>
 
       <!-- Account Type Selection (Anthropic) -->
@@ -3900,6 +3934,7 @@
         :show-manual-option="true"
         :initial-input-method="'manual'"
         :platform="form.platform"
+        :text-scope="form.platform === 'kiro' && kiroAuthMethod === 'social' ? 'kiroSocial' : ''"
         :show-project-id="geminiOAuthType === 'code_assist'"
         @generate-url="handleGenerateUrl"
         @cookie-auth="handleCookieAuth"
@@ -4251,6 +4286,7 @@ import { useOpenAIOAuth } from '@/composables/useOpenAIOAuth'
 import { useGeminiOAuth } from '@/composables/useGeminiOAuth'
 import { useAntigravityOAuth } from '@/composables/useAntigravityOAuth'
 import { useGrokOAuth } from '@/composables/useGrokOAuth'
+import { useKiroOAuth } from '@/composables/useKiroOAuth'
 import type {
   Proxy,
   AdminGroup,
@@ -4363,6 +4399,7 @@ const oauthStepTitle = computed(() => {
   if (form.platform === 'gemini') return t('admin.accounts.oauth.gemini.title')
   if (form.platform === 'antigravity') return t('admin.accounts.oauth.antigravity.title')
   if (form.platform === 'grok') return t('admin.accounts.oauth.grok.title')
+  if (form.platform === 'kiro') return t('admin.accounts.oauth.kiro.title')
   return t('admin.accounts.oauth.title')
 })
 
@@ -4458,6 +4495,7 @@ const openaiOAuth = useOpenAIOAuth() // For OpenAI OAuth
 const geminiOAuth = useGeminiOAuth() // For Gemini OAuth
 const antigravityOAuth = useAntigravityOAuth() // For Antigravity OAuth
 const grokOAuth = useGrokOAuth() // For Grok OAuth
+const kiroOAuth = useKiroOAuth()
 
 // Computed: current OAuth state for template binding
 const currentAuthUrl = computed(() => {
@@ -4465,6 +4503,7 @@ const currentAuthUrl = computed(() => {
   if (form.platform === 'gemini') return geminiOAuth.authUrl.value
   if (form.platform === 'antigravity') return antigravityOAuth.authUrl.value
   if (form.platform === 'grok') return grokOAuth.authUrl.value
+  if (form.platform === 'kiro') return kiroOAuth.authUrl.value
   return oauth.authUrl.value
 })
 
@@ -4473,6 +4512,7 @@ const currentSessionId = computed(() => {
   if (form.platform === 'gemini') return geminiOAuth.sessionId.value
   if (form.platform === 'antigravity') return antigravityOAuth.sessionId.value
   if (form.platform === 'grok') return grokOAuth.sessionId.value
+  if (form.platform === 'kiro') return kiroOAuth.sessionId.value
   return oauth.sessionId.value
 })
 
@@ -4481,6 +4521,7 @@ const currentOAuthLoading = computed(() => {
   if (form.platform === 'gemini') return geminiOAuth.loading.value
   if (form.platform === 'antigravity') return antigravityOAuth.loading.value
   if (form.platform === 'grok') return grokOAuth.loading.value
+  if (form.platform === 'kiro') return kiroOAuth.loading.value
   return oauth.loading.value
 })
 
@@ -4489,6 +4530,7 @@ const currentOAuthError = computed(() => {
   if (form.platform === 'gemini') return geminiOAuth.error.value
   if (form.platform === 'antigravity') return antigravityOAuth.error.value
   if (form.platform === 'grok') return grokOAuth.error.value
+  if (form.platform === 'kiro') return kiroOAuth.error.value
   return oauth.error.value
 })
 
@@ -4518,6 +4560,7 @@ const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const apiKeyValue = ref('')
 const kiroAuthMethod = ref<'idc' | 'social'>('idc')
+const kiroEntryMethod = ref<'browser' | 'paste'>('browser')
 const kiroAccessToken = ref('')
 const kiroRefreshToken = ref('')
 const kiroClientId = ref('')
@@ -5201,9 +5244,22 @@ const form = reactive({
 })
 
 // Helper to check if current type needs OAuth flow
+const kiroUsesBrowserAuth = computed(
+  () => form.platform === 'kiro' && kiroEntryMethod.value === 'browser'
+)
+const kiroShowsManualCredentials = computed(
+  () => form.platform === 'kiro' && !kiroUsesBrowserAuth.value
+)
+const kiroFormHint = computed(() => {
+  if (kiroUsesBrowserAuth.value && kiroAuthMethod.value === 'social') return t('admin.accounts.kiro.socialBrowserHint')
+  if (kiroUsesBrowserAuth.value) return t('admin.accounts.kiro.browserHint')
+  if (kiroAuthMethod.value === 'social') return t('admin.accounts.kiro.socialHint')
+  return t('admin.accounts.kiro.builderIdHint')
+})
+
 const isOAuthFlow = computed(() => {
   if (form.platform === 'kiro') {
-    return false
+    return kiroUsesBrowserAuth.value
   }
   // Antigravity upstream 类型不需要 OAuth 流程
   if (form.platform === 'antigravity' && antigravityAccountType.value === 'upstream') {
@@ -5242,6 +5298,9 @@ const canExchangeCode = computed(() => {
   }
   if (form.platform === 'grok') {
     return authCode.trim() && grokOAuth.sessionId.value && !grokOAuth.loading.value
+  }
+  if (form.platform === 'kiro') {
+    return authCode.trim() && kiroOAuth.sessionId.value && !kiroOAuth.loading.value
   }
   return authCode.trim() && oauth.sessionId.value && !oauth.loading.value
 })
@@ -5413,6 +5472,7 @@ watch(
     geminiOAuth.resetState()
     antigravityOAuth.resetState()
     grokOAuth.resetState()
+    kiroOAuth.resetState()
   }
 )
 
@@ -5809,6 +5869,7 @@ const resetForm = () => {
   apiKeyBaseUrl.value = 'https://api.anthropic.com'
   apiKeyValue.value = ''
   kiroAuthMethod.value = 'idc'
+  kiroEntryMethod.value = 'browser'
   kiroAccessToken.value = ''
   kiroRefreshToken.value = ''
   kiroClientId.value = ''
@@ -5910,6 +5971,7 @@ const resetForm = () => {
   geminiOAuth.resetState()
   antigravityOAuth.resetState()
   grokOAuth.resetState()
+  kiroOAuth.resetState()
   oauthFlowRef.value?.reset()
   antigravityMixedChannelConfirmed.value = false
   upstreamModelsPreviewed.value = false
@@ -6135,6 +6197,10 @@ const handleSubmit = async () => {
   if (form.platform === 'kiro') {
     if (!form.name.trim()) {
       appStore.showError(t('admin.accounts.pleaseEnterAccountName'))
+      return
+    }
+    if (kiroUsesBrowserAuth.value) {
+      step.value = 2
       return
     }
     if (kiroAuthMethod.value === 'social') {
@@ -6465,6 +6531,7 @@ const goBackToBasicInfo = () => {
   geminiOAuth.resetState()
   antigravityOAuth.resetState()
   grokOAuth.resetState()
+  kiroOAuth.resetState()
   oauthFlowRef.value?.reset()
 }
 
@@ -6482,6 +6549,12 @@ const handleGenerateUrl = async () => {
     await antigravityOAuth.generateAuthUrl(form.proxy_id)
   } else if (form.platform === 'grok') {
     await grokOAuth.generateAuthUrl(form.proxy_id)
+  } else if (form.platform === 'kiro') {
+    await kiroOAuth.generateAuthUrl(
+      form.proxy_id,
+      kiroRegion.value,
+      kiroAuthMethod.value === 'social' ? 'social' : 'idc'
+    )
   } else {
     await oauth.generateAuthUrl(addMethod.value, form.proxy_id)
   }
@@ -7461,6 +7534,28 @@ const handleGrokExchange = async (authCode: string) => {
   }
 }
 
+const handleKiroExchange = async (authCode: string) => {
+  if (!authCode.trim() || !kiroOAuth.sessionId.value) return
+  kiroOAuth.loading.value = true
+  kiroOAuth.error.value = ''
+  try {
+    const stateFromInput = oauthFlowRef.value?.oauthState || ''
+    const tokenInfo = await kiroOAuth.exchangeAuthCode({
+      code: authCode.trim(),
+      sessionId: kiroOAuth.sessionId.value,
+      state: stateFromInput || kiroOAuth.state.value,
+      proxyId: form.proxy_id
+    })
+    if (!tokenInfo) return
+    await createAccountAndFinish('kiro', 'oauth', kiroOAuth.buildCredentials(tokenInfo))
+  } catch (error: any) {
+    kiroOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
+    appStore.showError(kiroOAuth.error.value)
+  } finally {
+    kiroOAuth.loading.value = false
+  }
+}
+
 // Anthropic OAuth 授权码兑换
 const handleAnthropicExchange = async (authCode: string) => {
   if (!authCode.trim() || !oauth.sessionId.value) return
@@ -7563,6 +7658,8 @@ const handleExchangeCode = async () => {
       return handleAntigravityExchange(authCode)
     case 'grok':
       return handleGrokExchange(authCode)
+    case 'kiro':
+      return handleKiroExchange(authCode)
     default:
       return handleAnthropicExchange(authCode)
   }

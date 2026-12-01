@@ -229,6 +229,11 @@ export default {
         'Antigravity standard-tier accounts that do not receive an automatic project_id need a user-owned GCP project.',
       kiro: {
         authMethod: 'Auth Method',
+        entryMethod: 'Authorization',
+        browserAuth: 'Browser',
+        pasteCredentials: 'Paste credentials',
+        browserHint: 'The next step opens the AWS Builder ID page. After login the browser goes to http://127.0.0.1:19876/oauth/callback. That page will not load; copy the full address from the address bar and paste it back.',
+        socialBrowserHint: 'The next step opens Kiro Google sign-in. After login the browser goes to http://localhost:3128. That page will not load; copy the full address from the address bar and paste it back.',
         builderId: 'AWS Builder ID',
         social: 'Google',
         accessToken: 'Access token (optional)',
@@ -1450,6 +1455,54 @@ export default {
               'The selected proxy could not be found. Choose an available proxy and retry.'
           },
           oauthOnlyHint: 'Initial Grok support is OAuth subscription-backed Responses API text and reasoning traffic only.'
+        },
+        kiro: {
+          title: 'Kiro Builder ID authorization',
+          followSteps: 'Authorize an AWS Builder ID in the browser:',
+          step1GenerateUrl: 'Generate the authorization URL',
+          generateAuthUrl: 'Generate auth URL',
+          step2OpenUrl: 'Open the URL and sign in',
+          openUrlDesc: 'Open the authorization URL in a new tab and sign in with AWS Builder ID.',
+          importantNotice: 'After authorization the browser goes to http://127.0.0.1:19876/oauth/callback. The page will not load. Copy the full address from the address bar.',
+          step3EnterCode: 'Paste the callback URL',
+          authCodeDesc: 'Paste the full callback URL from the address bar:',
+          authCode: 'Callback URL or code',
+          authCodePlaceholder: 'http://127.0.0.1:19876/oauth/callback?code=...&state=...',
+          authCodeHint: 'A full URL, query string, or bare code is accepted. State is read from the URL.',
+          failedToGenerateUrl: 'Failed to generate the Kiro authorization URL',
+          missingExchangeParams: 'The authorization code or OAuth session is missing',
+          failedToExchangeCode: 'Failed to exchange the Kiro authorization code',
+          errors: {
+            KIRO_OAUTH_INVALID_REGION: 'The Kiro region is invalid. Use a region such as us-east-1.',
+            KIRO_OAUTH_REGISTER_FAILED: 'Kiro could not register an authorization client. Check the network or proxy and retry.',
+            KIRO_OAUTH_EXCHANGE_FAILED: 'Kiro could not exchange the authorization code. Generate a new URL and paste the newest callback.',
+            KIRO_OAUTH_SESSION_NOT_FOUND: 'The Kiro authorization session was not found or has expired. Generate a new URL.',
+            KIRO_OAUTH_SESSION_ALREADY_USED: 'This authorization session was already used. Generate a new URL.',
+            KIRO_OAUTH_INVALID_STATE: 'The callback state does not match this authorization session. Paste the URL from the same attempt.',
+            KIRO_OAUTH_STATE_REQUIRED: 'The callback URL is missing state. Paste the full URL, not only the code.',
+            KIRO_OAUTH_CODE_REQUIRED: 'The Kiro authorization code is missing. Paste the full callback URL.',
+            KIRO_OAUTH_NO_ACCESS_TOKEN: 'Kiro did not return an access token. Start the authorization again.',
+            KIRO_OAUTH_NO_REFRESH_TOKEN: 'Kiro did not return a refresh token. Start the authorization again.',
+            KIRO_OAUTH_PROXY_NOT_AVAILABLE: 'The selected proxy could not be looked up. Check the proxy and retry.',
+            KIRO_OAUTH_PROXY_NOT_FOUND: 'The selected proxy was not found. Choose another proxy and retry.',
+            KIRO_OAUTH_PROXY_INVALID: 'The proxy URL is invalid.',
+            KIRO_OAUTH_PROXY_LOOKUP_FAILED: 'Proxy lookup failed. Retry in a moment.',
+            KIRO_OAUTH_INVALID_AUTH_METHOD: 'The Kiro sign-in method is invalid.'
+          }
+        },
+        kiroSocial: {
+          title: 'Kiro Google sign-in',
+          followSteps: 'Sign in with Google in the browser:',
+          step1GenerateUrl: 'Generate the sign-in URL',
+          generateAuthUrl: 'Generate sign-in URL',
+          step2OpenUrl: 'Open the URL and sign in with Google',
+          openUrlDesc: 'Open the sign-in URL in a new tab and authorize with your Google account.',
+          importantNotice: 'After sign-in the browser goes to http://localhost:3128. The page will not load. Copy the full address from the address bar.',
+          step3EnterCode: 'Paste the callback URL',
+          authCodeDesc: 'Paste the full callback URL from the address bar:',
+          authCode: 'Callback URL or code',
+          authCodePlaceholder: 'http://localhost:3128/?code=...&state=...',
+          authCodeHint: 'A full URL, query string, or bare code is accepted. State is read from the URL.'
         },
         // Gemini specific
 	        gemini: {

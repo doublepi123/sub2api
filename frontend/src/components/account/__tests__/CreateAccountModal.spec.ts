@@ -92,6 +92,7 @@ const OAuthAuthorizationFlowStub = defineComponent({
     showAgentIdentityOption: Boolean,
     showCodexPatOption: Boolean,
     initialInputMethod: String,
+    textScope: String,
   },
   data: () => ({ inputMethod: 'manual' }),
   emits: ['import-codex-session', 'import-codex-pat'],
@@ -981,6 +982,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     createAccountMock.mockResolvedValueOnce({ id: 77, platform: 'kiro', type: 'oauth' })
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'Kiro')
+    await wrapper.get('[data-testid="kiro-entry-paste"]').trigger('click')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('Kiro Builder ID')
     await wrapper.get('[data-testid="kiro-refresh-token"]').setValue('refresh-value')
     await wrapper.get('[data-testid="kiro-client-id"]').setValue('client-value')
@@ -1008,6 +1010,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'Kiro')
     await wrapper.get('[data-testid="kiro-auth-method-social"]').trigger('click')
+    await wrapper.get('[data-testid="kiro-entry-paste"]').trigger('click')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('Kiro Google Account')
     await wrapper.get('[data-testid="kiro-refresh-token"]').setValue('social-refresh-token')
     await wrapper.get('[data-testid="kiro-profile-arn"]').setValue('')
@@ -1029,6 +1032,30 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(payload.credentials).not.toHaveProperty('client_id')
     expect(payload.credentials).not.toHaveProperty('client_secret')
     expect(payload.credentials).not.toHaveProperty('profile_arn')
+  })
+
+  it('opens the Kiro Builder ID browser authorization step', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'Kiro')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('Kiro Browser')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({ name: 'OAuthAuthorizationFlow' }).exists()).toBe(true)
+  })
+
+  it('opens the Kiro Google browser authorization step', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'Kiro')
+    await wrapper.get('[data-testid="kiro-auth-method-social"]').trigger('click')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('Kiro Google Browser')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({ name: 'OAuthAuthorizationFlow' }).exists()).toBe(true)
+    expect(wrapper.getComponent({ name: 'OAuthAuthorizationFlow' }).props('textScope')).toBe('kiroSocial')
   })
 })
 

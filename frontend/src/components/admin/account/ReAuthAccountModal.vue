@@ -124,7 +124,27 @@
         </div>
       </div>
 
-      <form v-if="isKiro" id="kiro-reauth-form" class="space-y-4" @submit.prevent="handleKiroReauth">
+      <div v-if="isKiro" class="flex rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
+        <button
+          type="button"
+          data-testid="kiro-reauth-browser"
+          class="flex-1 rounded-md px-3 py-2 text-sm font-medium"
+          :class="kiroReauthMode === 'browser' ? 'bg-white text-cyan-700 shadow-sm dark:bg-dark-600 dark:text-cyan-300' : 'text-gray-600 dark:text-gray-300'"
+          @click="kiroReauthMode = 'browser'"
+        >
+          {{ t('admin.accounts.kiro.browserAuth') }}
+        </button>
+        <button
+          type="button"
+          data-testid="kiro-reauth-paste"
+          class="flex-1 rounded-md px-3 py-2 text-sm font-medium"
+          :class="kiroReauthMode === 'paste' ? 'bg-white text-cyan-700 shadow-sm dark:bg-dark-600 dark:text-cyan-300' : 'text-gray-600 dark:text-gray-300'"
+          @click="kiroReauthMode = 'paste'"
+        >
+          {{ t('admin.accounts.kiro.pasteCredentials') }}
+        </button>
+      </div>
+      <form v-if="showKiroPasteForm" id="kiro-reauth-form" class="space-y-4" @submit.prevent="handleKiroReauth">
         <p class="input-hint">{{ t(kiroUsesBuilderId ? 'admin.accounts.kiro.reauthBuilderHint' : 'admin.accounts.kiro.reauthSocialHint') }}</p>
         <label class="block">
           <span class="input-label">{{ t('admin.accounts.kiro.refreshToken') }}</span>
@@ -158,7 +178,8 @@
         :show-email-password-option="false"
         :allow-multiple="false"
         :method-label="t('admin.accounts.inputMethod')"
-        :platform="isOpenAI ? 'openai' : isGemini ? 'gemini' : isAntigravity ? 'antigravity' : isGrok ? 'grok' : 'anthropic'"
+        :platform="oauthPlatform"
+        :text-scope="isKiro && !kiroUsesBuilderId ? 'kiroSocial' : ''"
         :show-project-id="isGemini && geminiOAuthType === 'code_assist'"
         :initial-input-method="grokInitialInputMethod"
         @generate-url="handleGenerateUrl"
@@ -175,7 +196,7 @@
           {{ t('common.cancel') }}
         </button>
         <button
-          v-if="isKiro"
+          v-if="showKiroPasteForm"
           type="submit"
           form="kiro-reauth-form"
           :disabled="!canSubmitKiro"
@@ -235,6 +256,7 @@ import { useOpenAIOAuth } from '@/composables/useOpenAIOAuth'
 import { useGeminiOAuth } from '@/composables/useGeminiOAuth'
 import { useAntigravityOAuth } from '@/composables/useAntigravityOAuth'
 import { useGrokOAuth } from '@/composables/useGrokOAuth'
+import { useKiroOAuth } from '@/composables/useKiroOAuth'
 import type { Account } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -272,6 +294,7 @@ const openaiOAuth = useOpenAIOAuth()
 const geminiOAuth = useGeminiOAuth()
 const antigravityOAuth = useAntigravityOAuth()
 const grokOAuth = useGrokOAuth()
+const kiroOAuth = useKiroOAuth()
 
 // Refs
 const oauthFlowRef = ref<OAuthFlowExposed | null>(null)
@@ -293,11 +316,21 @@ const kiroClientId = ref('')
 const kiroClientSecret = ref('')
 const kiroSubmitting = ref(false)
 const kiroError = ref('')
+const kiroReauthMode = ref<'browser' | 'paste'>('browser')
 const kiroUsesBuilderId = computed(() => {
   const method = props.account?.credentials?.auth_method
   if (method === 'social' || method === 'google' || method === 'github') return false
   const statuses = props.account?.credentials_status
   return method === 'idc' || method === 'builder_id' || method === 'builder-id' || method === 'builderid' || Boolean(statuses?.has_client_id || props.account?.credentials?.client_id)
+})
+const showKiroPasteForm = computed(() => isKiro.value && kiroReauthMode.value === 'paste')
+const oauthPlatform = computed(() => {
+  if (isOpenAI.value) return 'openai'
+  if (isGemini.value) return 'gemini'
+  if (isAntigravity.value) return 'antigravity'
+  if (isGrok.value) return 'grok'
+  if (isKiro.value) return 'kiro'
+  return 'anthropic'
 })
 const canSubmitKiro = computed(() => Boolean(kiroRefreshToken.value.trim()) && !kiroSubmitting.value && (
   !kiroUsesBuilderId.value || Boolean(kiroClientId.value.trim()) === Boolean(kiroClientSecret.value.trim())
@@ -346,6 +379,7 @@ const currentAuthUrl = computed(() => {
   if (isGemini.value) return geminiOAuth.authUrl.value
   if (isAntigravity.value) return antigravityOAuth.authUrl.value
   if (isGrok.value) return grokOAuth.authUrl.value
+  if (isKiro.value) return kiroOAuth.authUrl.value
   return claudeOAuth.authUrl.value
 })
 const currentSessionId = computed(() => {
@@ -353,6 +387,7 @@ const currentSessionId = computed(() => {
   if (isGemini.value) return geminiOAuth.sessionId.value
   if (isAntigravity.value) return antigravityOAuth.sessionId.value
   if (isGrok.value) return grokOAuth.sessionId.value
+  if (isKiro.value) return kiroOAuth.sessionId.value
   return claudeOAuth.sessionId.value
 })
 const currentLoading = computed(() => {
@@ -360,6 +395,7 @@ const currentLoading = computed(() => {
   if (isGemini.value) return geminiOAuth.loading.value
   if (isAntigravity.value) return antigravityOAuth.loading.value
   if (isGrok.value) return grokOAuth.loading.value
+  if (isKiro.value) return kiroOAuth.loading.value
   return claudeOAuth.loading.value
 })
 const currentError = computed(() => {
@@ -367,6 +403,7 @@ const currentError = computed(() => {
   if (isGemini.value) return geminiOAuth.error.value
   if (isAntigravity.value) return antigravityOAuth.error.value
   if (isGrok.value) return grokOAuth.error.value
+  if (isKiro.value) return kiroOAuth.error.value
   return claudeOAuth.error.value
 })
 
@@ -382,6 +419,7 @@ const isManualInputMethod = computed(() => {
     isGemini.value ||
     isAntigravity.value ||
     isGrok.value ||
+    isKiro.value ||
     method === 'manual'
   )
 })
@@ -426,6 +464,7 @@ const resetState = () => {
   kiroClientId.value = ''
   kiroClientSecret.value = ''
   kiroError.value = ''
+  kiroReauthMode.value = 'browser'
   addMethod.value = 'oauth'
   geminiOAuthType.value = 'code_assist'
   claudeOAuth.resetState()
@@ -433,6 +472,7 @@ const resetState = () => {
   geminiOAuth.resetState()
   antigravityOAuth.resetState()
   grokOAuth.resetState()
+  kiroOAuth.resetState()
   oauthFlowRef.value?.reset()
 }
 
@@ -454,6 +494,13 @@ const handleGenerateUrl = async () => {
     await antigravityOAuth.generateAuthUrl(props.account.proxy_id)
   } else if (isGrok.value) {
     await grokOAuth.generateAuthUrl(props.account.proxy_id)
+  } else if (isKiro.value) {
+    const region = props.account.credentials?.region
+    await kiroOAuth.generateAuthUrl(
+      props.account.proxy_id,
+      typeof region === 'string' ? region : '',
+      kiroUsesBuilderId.value ? 'idc' : 'social'
+    )
   } else {
     await claudeOAuth.generateAuthUrl(addMethod.value, props.account.proxy_id)
   }
@@ -464,6 +511,30 @@ const handleExchangeCode = async () => {
 
   const authCode = oauthFlowRef.value?.authCode || ''
   if (!authCode.trim()) return
+
+  if (isKiro.value) {
+    if (!kiroOAuth.sessionId.value) return
+    const tokenInfo = await kiroOAuth.exchangeAuthCode({
+      code: authCode.trim(),
+      sessionId: kiroOAuth.sessionId.value,
+      state: (oauthFlowRef.value?.oauthState || kiroOAuth.state.value || '').trim(),
+      proxyId: props.account.proxy_id
+    })
+    if (!tokenInfo) return
+    try {
+      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+        type: 'oauth',
+        credentials: kiroOAuth.buildCredentials(tokenInfo)
+      })
+      appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
+      emit('reauthorized', updatedAccount)
+      handleClose()
+    } catch (error: unknown) {
+      kiroOAuth.error.value = extractApiErrorMessage(error, t('admin.accounts.oauth.authFailed'))
+      appStore.showError(kiroOAuth.error.value)
+    }
+    return
+  }
 
   if (isOpenAILike.value) {
     // OpenAI OAuth flow
