@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,6 +199,84 @@ func TestKiroOAuth_RegisterFailureDoesNotCreateSession(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestKiroOAuth_RejectedCodeRequiresNewSession(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	svc := NewKiroOAuthService(nil)
+	t.Cleanup(svc.Stop)
+	svc.UseTestEndpoints(server.URL, server.URL, server.Client())
+	auth, err := svc.GenerateAuthURL(context.Background(), nil, "", "google")
+	require.NoError(t, err)
+	input := &KiroOAuthExchangeInput{SessionID: auth.SessionID, Code: "rejected", State: auth.State}
+	_, err = svc.ExchangeCode(context.Background(), input)
+	require.Error(t, err)
+	_, err = svc.ExchangeCode(context.Background(), input)
+	require.Error(t, err)
+	require.EqualValues(t, 1, calls.Load())
+}
+
+func TestKiroOAuth_RetryDoesNotExtendSessionLifetime(t *testing.T) {
+	sessions := newKiroOAuthSessions()
+	t.Cleanup(sessions.stop)
+	session := &kiroOAuthSession{createdAt: time.Now()}
+	sessions.set("pending", session)
+	require.True(t, sessions.beginExchange("pending"))
+	session.createdAt = time.Now().Add(-kiroOAuthSessionTTL)
+	sessions.finishExchange("pending", true)
+	_, found := sessions.get("pending")
+	require.False(t, found)
+}
+
+func TestKiroOAuth_GoogleRetryAfterUpstreamFailure(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			close(started)
+			<-release
+			w.WriteHeader(http.StatusInternalServerError)
+		case 2:
+			_, _ = io.WriteString(w, `{"accessToken":"access","refreshToken":"refresh","profileArn":"arn:profile"}`)
+		default:
+			t.Error("unexpected additional token exchange")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(server.Close)
+	var unblock sync.Once
+	done := func() { unblock.Do(func() { close(release) }) }
+	t.Cleanup(done)
+	svc := NewKiroOAuthService(nil)
+	t.Cleanup(svc.Stop)
+	svc.UseTestEndpoints(server.URL, server.URL, server.Client())
+	auth, err := svc.GenerateAuthURL(context.Background(), nil, "us-east-1", "google")
+	require.NoError(t, err)
+	input := &KiroOAuthExchangeInput{SessionID: auth.SessionID, Code: "http://localhost:3128/oauth/callback?login_option=google&code=test&state=" + auth.State}
+	first := make(chan error, 1)
+	go func() { _, err := svc.ExchangeCode(context.Background(), input); first <- err }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first exchange did not reach upstream")
+	}
+	_, err = svc.ExchangeCode(context.Background(), input)
+	require.Error(t, err)
+	require.EqualValues(t, 1, calls.Load())
+	done()
+	require.Error(t, <-first)
+	info, err := svc.ExchangeCode(context.Background(), input)
+	require.NoError(t, err)
+	require.Equal(t, "refresh", info.RefreshToken)
+	_, err = svc.ExchangeCode(context.Background(), input)
+	require.Error(t, err)
+	require.EqualValues(t, 2, calls.Load())
+}
+
 func TestKiroOAuth_GoogleLoginExchangesCallbackWithoutClientCredentials(t *testing.T) {
 	var (
 		mu           sync.Mutex
@@ -228,8 +307,8 @@ func TestKiroOAuth_GoogleLoginExchangesCallbackWithoutClientCredentials(t *testi
 	require.NoError(t, err)
 	parsed, err := url.Parse(auth.AuthURL)
 	require.NoError(t, err)
-	require.Equal(t, "app.kiro.dev", parsed.Host)
-	require.Equal(t, "/signin", parsed.Path)
+	require.Equal(t, "prod.us-east-1.auth.desktop.kiro.dev", parsed.Host)
+	require.Equal(t, "/login", parsed.Path)
 	require.Equal(t, "Google", parsed.Query().Get("idp"))
 	require.Equal(t, kiro.SocialRedirectURI, parsed.Query().Get("redirect_uri"))
 	mu.Lock()
@@ -238,7 +317,7 @@ func TestKiroOAuth_GoogleLoginExchangesCallbackWithoutClientCredentials(t *testi
 
 	info, err := svc.ExchangeCode(context.Background(), &KiroOAuthExchangeInput{
 		SessionID: auth.SessionID,
-		Code:      kiro.SocialRedirectURI + "/?code=social-code&state=" + auth.State,
+		Code:      "http://localhost:3128/oauth/callback?login_option=google&code=social-code&state=" + auth.State,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "social", info.AuthMethod)

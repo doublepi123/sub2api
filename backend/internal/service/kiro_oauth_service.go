@@ -111,7 +111,7 @@ func (s *KiroOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64, 
 		return nil, err
 	}
 	if method == "social" {
-		authURL, err := kiro.BuildSocialAuthorizationURL(kiro.SocialRedirectURI, state, kiro.GenerateCodeChallenge(verifier))
+		authURL, err := kiro.BuildSocialAuthorizationURL(region, kiro.SocialRedirectURI, state, kiro.GenerateCodeChallenge(verifier))
 		if err != nil {
 			return nil, infraerrors.New(http.StatusInternalServerError, "KIRO_OAUTH_AUTHORIZE_URL_FAILED", "failed to build the Kiro authorization URL")
 		}
@@ -200,9 +200,11 @@ func (s *KiroOAuthService) ExchangeCode(ctx context.Context, input *KiroOAuthExc
 			return nil, err
 		}
 	}
-	if !s.sessions.consume(input.SessionID) {
-		return nil, infraerrors.New(http.StatusBadRequest, "KIRO_OAUTH_SESSION_ALREADY_USED", "Kiro OAuth session has already been used")
+	if !s.sessions.beginExchange(input.SessionID) {
+		return nil, infraerrors.New(http.StatusConflict, "KIRO_OAUTH_EXCHANGE_IN_PROGRESS", "Another exchange is in progress or the session has ended")
 	}
+	retryable := false
+	defer func() { s.sessions.finishExchange(input.SessionID, retryable) }()
 
 	var token struct {
 		AccessToken  string `json:"accessToken"`
@@ -220,11 +222,19 @@ func (s *KiroOAuthService) ExchangeCode(ctx context.Context, input *KiroOAuthExc
 	}
 	status, err := s.postJSON(ctx, endpoint, proxyURL, payload, &token)
 	if err != nil {
+		retryable = status == 0 || status == http.StatusTooManyRequests || status >= 500
 		slog.Warn("kiro_oauth_exchange_failed", "error", err)
+		if retryable {
+			return nil, infraerrors.New(http.StatusBadGateway, "KIRO_OAUTH_EXCHANGE_TEMPORARY", "Kiro token exchange temporarily unavailable. Retry with this callback.")
+		}
 		return nil, infraerrors.New(http.StatusBadGateway, "KIRO_OAUTH_EXCHANGE_FAILED", "Kiro authorization code exchange failed")
 	}
 	if status >= http.StatusBadRequest {
+		retryable = status == http.StatusTooManyRequests || status >= 500
 		slog.Warn("kiro_oauth_exchange_rejected", "status", status)
+		if retryable {
+			return nil, infraerrors.Newf(http.StatusBadGateway, "KIRO_OAUTH_EXCHANGE_TEMPORARY", "Kiro temporarily rejected the exchange (HTTP %d). Retry with this callback.", status)
+		}
 		return nil, infraerrors.Newf(http.StatusBadGateway, "KIRO_OAUTH_EXCHANGE_FAILED", "Kiro authorization code exchange failed (HTTP %d)", status)
 	}
 	if strings.TrimSpace(token.AccessToken) == "" {
@@ -404,6 +414,7 @@ func sameOAuthState(left, right string) bool {
 }
 
 type kiroOAuthSession struct {
+	exchanging            bool // guarded by kiroOAuthSessions.mu
 	state                 string
 	verifier              string
 	clientID              string
@@ -456,7 +467,7 @@ func (s *kiroOAuthSessions) get(id string) (*kiroOAuthSession, bool) {
 	return session, true
 }
 
-func (s *kiroOAuthSessions) consume(id string) bool {
+func (s *kiroOAuthSessions) beginExchange(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	session, ok := s.items[id]
@@ -464,8 +475,22 @@ func (s *kiroOAuthSessions) consume(id string) bool {
 		delete(s.items, id)
 		return false
 	}
-	delete(s.items, id)
+	if session.exchanging {
+		return false
+	}
+	session.exchanging = true
 	return true
+}
+
+func (s *kiroOAuthSessions) finishExchange(id string, retryable bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.items[id]
+	if retryable && session != nil && time.Since(session.createdAt) <= kiroOAuthSessionTTL {
+		session.exchanging = false
+		return
+	}
+	delete(s.items, id)
 }
 
 func (s *kiroOAuthSessions) cleanup() {

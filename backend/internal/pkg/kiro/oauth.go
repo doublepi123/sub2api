@@ -27,13 +27,10 @@ const (
 	// there; the operator copies the full URL from the address bar.
 	CallbackRedirectURI         = "http://127.0.0.1:19876/oauth/callback"
 	ListAvailableProfilesTarget = "AmazonCodeWhispererService.ListAvailableProfiles"
-	// SocialSignInURL is the hosted page that starts Google sign-in.
-	SocialSignInURL = "https://app.kiro.dev/signin"
 	// SocialRedirectURI is the loopback address the sign-in page redirects to.
 	// Nothing has to listen there; the operator copies the address bar.
-	SocialRedirectURI  = "http://localhost:3128"
-	SocialRedirectFrom = "KiroIDE"
-	SocialIDPGoogle    = "Google"
+	SocialRedirectURI = "http://localhost:3128/oauth/callback"
+	SocialIDPGoogle   = "Google"
 )
 
 var regionPattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
@@ -159,7 +156,11 @@ func NewSocialTokenRequest(code, verifier, redirectURI string) SocialTokenReques
 }
 
 // BuildSocialAuthorizationURL returns the Kiro Google sign-in URL.
-func BuildSocialAuthorizationURL(redirectURI, state, codeChallenge string) (string, error) {
+func BuildSocialAuthorizationURL(region, redirectURI, state, codeChallenge string) (string, error) {
+	region, err := NormalizeRegion(region)
+	if err != nil {
+		return "", err
+	}
 	redirectURI = strings.TrimSpace(redirectURI)
 	state = strings.TrimSpace(state)
 	codeChallenge = strings.TrimSpace(codeChallenge)
@@ -175,8 +176,7 @@ func BuildSocialAuthorizationURL(redirectURI, state, codeChallenge string) (stri
 	query.Set("code_challenge", codeChallenge)
 	query.Set("code_challenge_method", "S256")
 	query.Set("state", state)
-	query.Set("redirect_from", SocialRedirectFrom)
-	return SocialSignInURL + "?" + query.Encode(), nil
+	return "https://prod." + region + ".auth.desktop.kiro.dev/login?" + query.Encode(), nil
 }
 
 // ParseAuthorizationInput accepts a callback URL, a query string, or a bare code.
