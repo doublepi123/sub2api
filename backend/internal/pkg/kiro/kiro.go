@@ -1072,7 +1072,7 @@ func sanitizedStopReason(reason string) string {
 			break
 		}
 		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' {
-			result.WriteRune(r)
+			_, _ = result.WriteRune(r)
 		}
 	}
 	return result.String()
@@ -1117,7 +1117,7 @@ func sanitizeRefusalCategory(value any) string {
 			break
 		}
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
-			result.WriteRune(r)
+			_, _ = result.WriteRune(r)
 		}
 	}
 	return result.String()

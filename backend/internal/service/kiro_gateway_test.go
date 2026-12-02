@@ -285,7 +285,8 @@ func TestForwardKiroRequestBuildErrorReturnsClient400WithoutUpstreamCall(t *test
 			defer func() { _ = resp.Body.Close() }()
 			var payload map[string]any
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(&payload))
-			errorBody := payload["error"].(map[string]any)
+			errorBody, ok := payload["error"].(map[string]any)
+			require.True(t, ok)
 			require.Equal(t, "invalid_request_error", errorBody["type"])
 			require.Contains(t, errorBody["message"], tc.want)
 			require.Empty(t, upstream.requests, "client validation must stop before any upstream request or retry")

@@ -118,7 +118,9 @@ func mapToolUseID(id string) string {
 	if len(id) > 0 && len(id) <= 64 {
 		valid := true
 		for _, b := range []byte(id) {
-			if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-') {
+			asciiLetter := b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+			digit := b >= '0' && b <= '9'
+			if !asciiLetter && !digit && b != '_' && b != '-' {
 				valid = false
 				break
 			}
