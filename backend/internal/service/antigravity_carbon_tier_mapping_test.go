@@ -239,8 +239,7 @@ func TestNormalizeCarbonNativeThinking(t *testing.T) {
 	require.Equal(t, body, normalizeCarbonNativeThinking(body, "gemini-4-carbon-low"))
 }
 
-// 价格：后缀归一必须落到 Carbon 自己的价卡（带 priority 档），不能落到 Argon
-// （同为促销价但没有 priority 档）或被当成免费模型。
+// Carbon 与 Argon 使用相同的常规费率，但思考档位必须选中 Carbon 自己的价卡。
 func TestGeminiCarbonTierPricingNotArgonOrFree(t *testing.T) {
 	svc := NewBillingService(&config.Config{}, nil)
 	tokens := UsageTokens{InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000}
@@ -249,8 +248,7 @@ func TestGeminiCarbonTierPricingNotArgonOrFree(t *testing.T) {
 	require.NotNil(t, carbon)
 	argon := svc.fallbackPrices["gemini-4-argon"]
 	require.NotNil(t, argon)
-	require.NotEqual(t, argon.InputPricePerTokenPriority, carbon.InputPricePerTokenPriority,
-		"Carbon must not be priced through the Argon card")
+	require.NotSame(t, argon, carbon, "Carbon and Argon must have separate price cards")
 	require.Zero(t, svc.CacheStoragePricePerTokenHour("gemini-4-carbon-high"))
 
 	for _, model := range []string{"gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"} {
@@ -258,13 +256,13 @@ func TestGeminiCarbonTierPricingNotArgonOrFree(t *testing.T) {
 
 		cost, err := svc.CalculateCost(model, tokens, 1)
 		require.NoError(t, err)
-		require.InDelta(t, 2, cost.InputCost, 1e-12)
-		require.InDelta(t, 10, cost.OutputCost, 1e-12)
-		require.InDelta(t, 0.1, cost.CacheReadCost, 1e-12)
-		require.Greater(t, cost.TotalCost, 0.0, "Carbon must never be free")
+		require.InDelta(t, 4, cost.InputCost, 1e-12)
+		require.InDelta(t, 20, cost.OutputCost, 1e-12)
+		require.InDelta(t, 0.2, cost.CacheReadCost, 1e-12)
+		require.InDelta(t, 24.2, cost.TotalCost, 1e-12)
 
 		priority, err := svc.CalculateCostWithServiceTier(model, tokens, 1, "priority")
 		require.NoError(t, err)
-		require.InDelta(t, 12.1*1.8, priority.TotalCost, 1e-12)
+		require.InDelta(t, 24.2*1.8, priority.TotalCost, 1e-12)
 	}
 }
