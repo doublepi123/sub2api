@@ -46,19 +46,19 @@ func TestMachineIDFallbackIsStablePerAccount(t *testing.T) {
 
 func TestIDEUserAgentsEmbedVersionAndMachineID(t *testing.T) {
 	id := strings.Repeat("11", 32)
-	require.Equal(t, "aws-sdk-js/1.0.34 KiroIDE-0.11.107-"+id, AMZUserAgent(id))
+	require.Equal(t, "aws-sdk-js/1.0.34 KiroIDE-1.4.178-"+id, AMZUserAgent(id))
 	ua := UserAgent(id)
 	require.Contains(t, ua, "aws-sdk-js/1.0.34 ua/2.1 os/")
 	require.Contains(t, ua, "md/nodejs#22.22.0")
-	require.Contains(t, ua, "KiroIDE-0.11.107-"+id)
+	require.Contains(t, ua, "KiroIDE-1.4.178-"+id)
 	require.True(t, strings.Contains(ua, darwinSystemVersion) || strings.Contains(ua, windowsSystemVersion))
 }
 
 func TestApplyIDEHeaders(t *testing.T) {
 	headers := map[string]string{}
 	ApplyIDEHeaders(func(k, v string) { headers[k] = v }, strings.Repeat("22", 32))
-	require.Contains(t, headers["User-Agent"], "KiroIDE-0.11.107-")
-	require.Contains(t, headers["x-amz-user-agent"], "KiroIDE-0.11.107-")
+	require.Contains(t, headers["User-Agent"], "KiroIDE-1.4.178-")
+	require.Contains(t, headers["x-amz-user-agent"], "KiroIDE-1.4.178-")
 
 	ApplyIDEHeaders(func(k, v string) { headers[k] = v }, "")
 	require.NotEmpty(t, headers["User-Agent"])

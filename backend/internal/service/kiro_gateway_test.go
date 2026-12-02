@@ -200,6 +200,14 @@ func (u *kiroForwardUpstream) DoWithTLS(req *http.Request, _ string, _ int64, _ 
 	}, nil
 }
 
+func TestKiroRequestEffortUsesEffectiveThinkingSetting(t *testing.T) {
+	require.Equal(t, "high", kiroRequestEffort([]byte(`{"thinking":{"type":"adaptive"}}`)))
+	require.Equal(t, "max", kiroRequestEffort([]byte(`{"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}`)))
+	require.Equal(t, "enabled:2048", kiroRequestEffort([]byte(`{"thinking":{"type":"enabled","budget_tokens":2048}}`)))
+	require.Equal(t, "custom", kiroRequestEffort([]byte(`{"thinking":{"type":"adaptive"},"output_config":{"effort":"private diagnostic string"}}`)))
+	require.Empty(t, kiroRequestEffort([]byte(`{"thinking":{"type":"disabled"}}`)))
+}
+
 func TestSendKiroRequestAppliesIDEFingerprintHeaders(t *testing.T) {
 	upstream := &kiroForwardUpstream{}
 	svc := &GatewayService{httpUpstream: upstream}
@@ -214,8 +222,8 @@ func TestSendKiroRequestAppliesIDEFingerprintHeaders(t *testing.T) {
 	require.Len(t, upstream.requests, 1)
 	req := upstream.requests[0]
 	require.Equal(t, "https://runtime.us-east-1.kiro.dev/generateAssistantResponse", req.URL.String())
-	require.Contains(t, req.Header.Get("User-Agent"), "KiroIDE-0.11.107-")
-	require.Contains(t, req.Header.Get("x-amz-user-agent"), "KiroIDE-0.11.107-")
+	require.Contains(t, req.Header.Get("User-Agent"), "KiroIDE-1.4.178-")
+	require.Contains(t, req.Header.Get("x-amz-user-agent"), "KiroIDE-1.4.178-")
 	require.Equal(t, "vibe", req.Header.Get("x-amzn-kiro-agent-mode"))
 }
 
@@ -245,6 +253,67 @@ func TestForwardKiroWebSearchUsesMCPAndKeepsRuntimeURLUnchanged(t *testing.T) {
 	require.Equal(t, "https://codewhisperer.us-east-1.amazonaws.com/mcp", upstream.requests[0].URL.String())
 	require.Contains(t, upstream.requests[0].Header.Get("User-Agent"), "KiroIDE-")
 	require.NotEqual(t, "https://runtime.us-east-1.kiro.dev/generateAssistantResponse", upstream.requests[0].URL.String())
+}
+
+func TestForwardKiroRequestBuildErrorReturnsClient400WithoutUpstreamCall(t *testing.T) {
+	for _, tc := range []struct {
+		name, block, want string
+	}{
+		{
+			name:  "missing schema",
+			block: `{"type":"tool_reference","tool_name":"missing_schema"}`,
+			want:  "without a tool schema",
+		},
+		{
+			name:  "missing tool name",
+			block: `{"type":"tool_reference"}`,
+			want:  "requires a non-empty tool_name",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &kiroForwardUpstream{}
+			svc := &GatewayService{httpUpstream: upstream}
+			account := &Account{ID: 89, Platform: PlatformKiro, Type: AccountTypeOAuth, Credentials: map[string]any{
+				"access_token": "valid-access", "region": "us-east-1",
+			}}
+			body := []byte(`{"model":"claude-haiku-4.5","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"call_1","name":"search","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":[` + tc.block + `]}]}]}`)
+
+			resp, err := svc.forwardKiroAnthropicResponse(context.Background(), account, body, "claude-haiku-4.5", false, "")
+			require.NoError(t, err)
+			require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+			require.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+			defer func() { _ = resp.Body.Close() }()
+			var payload map[string]any
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&payload))
+			errorBody := payload["error"].(map[string]any)
+			require.Equal(t, "invalid_request_error", errorBody["type"])
+			require.Contains(t, errorBody["message"], tc.want)
+			require.Empty(t, upstream.requests, "client validation must stop before any upstream request or retry")
+		})
+	}
+}
+
+func TestForwardKiroRejectsContentlessUpstreamAtGatewayBoundary(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(map[bool]string{false: "non-streaming", true: "streaming"}[stream], func(t *testing.T) {
+			upstream := &kiroForwardUpstream{response: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"x-amzn-requestid": []string{"kiro-req-empty"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+			}}
+			svc := &GatewayService{httpUpstream: upstream}
+			account := &Account{ID: 88, Platform: PlatformKiro, Type: AccountTypeOAuth, Credentials: map[string]any{
+				"access_token": "valid-access", "region": "us-east-1",
+			}}
+			body := []byte(`{"model":"claude-haiku-4.5","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
+			resp, err := svc.forwardKiroAnthropicResponse(context.Background(), account, body, "claude-haiku-4.5", stream, "")
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+			out, err := io.ReadAll(resp.Body)
+			require.ErrorContains(t, err, "without response content")
+			require.Empty(t, out)
+		})
+	}
 }
 
 type kiroAccountTestRepo struct {

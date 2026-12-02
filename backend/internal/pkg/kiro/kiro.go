@@ -26,8 +26,8 @@ const (
 )
 
 var Models = []string{
-	"auto", "claude-opus-5", "claude-sonnet-5", "claude-opus-4.8",
-	"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "claude-opus-4.7",
+	"auto", "claude-opus-5", "claude-sonnet-5", "claude-opus-4.8", "claude-fable-5.1",
+	"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "claude-opus-5.5", "claude-sonnet-5.5", "claude-opus-4.7",
 	"claude-opus-4.6", "claude-sonnet-4.6", "claude-opus-4.5",
 	"claude-sonnet-4.5", "claude-sonnet-4", "claude-haiku-4.5",
 	"deepseek-3.2", "minimax-m2.5", "minimax-m2.1", "glm-5", "qwen3-coder-next",
@@ -54,10 +54,24 @@ type RequestBuild struct {
 // TransformOptions controls response conversion. Thinking tags are always
 // parsed so Claude Code can consume standalone thinking blocks.
 type TransformOptions struct {
-	Model       string
-	InputTokens int
-	Stream      bool
-	ToolNameMap map[string]string
+	Model             string
+	InputTokens       int
+	Stream            bool
+	ToolNameMap       map[string]string
+	RequestEffort     string
+	UpstreamRequestID string
+	OnDiagnostics     func(TransformDiagnostics)
+}
+
+type TransformDiagnostics struct {
+	RequestEffort      string
+	ThinkingBytes      int
+	ThinkingBlockCount int
+	ContentBytes       int
+	FrameCount         int
+	OriginalStopReason string
+	UpstreamRequestID  string
+	Completed          bool
 }
 
 func RuntimeURL(region string) string {
@@ -124,6 +138,9 @@ func BuildRequestResult(body []byte, model, profileARN, conversationSeed string)
 		return nil, err
 	}
 	system := extractText(req.System)
+	if req.Thinking == nil && (isThinkingModelAlias(req.Model) || isThinkingModelAlias(model)) {
+		req.Thinking = &apicompat.AnthropicThinking{Type: "adaptive"}
+	}
 	prefix := generateThinkingPrefix(req)
 	if prefix != "" && !hasThinkingTags(system) {
 		if system != "" {
@@ -147,6 +164,9 @@ func BuildRequestResult(body []byte, model, profileARN, conversationSeed string)
 	nameMap := map[string]string{}
 	applyToolNameMap(turns, nameMap)
 	tools := convertTools(req.Tools, nameMap)
+	if err := mapAndValidateToolReferences(turns, len(turns)-1, tools, nameMap); err != nil {
+		return nil, err
+	}
 	tools = ensurePlaceholderTools(tools, collectHistoryToolNames(turns))
 
 	history := make([]any, 0, len(turns)-1)
@@ -245,12 +265,17 @@ func convertTurns(messages []apicompat.AnthropicMessage) ([]turn, error) {
 					if len(block.Input) > 0 {
 						_ = json.Unmarshal(block.Input, &input)
 					}
-					item.ToolUses = append(item.ToolUses, map[string]any{"name": block.Name, "input": input, "toolUseId": block.ID})
+					item.ToolUses = append(item.ToolUses, map[string]any{"name": block.Name, "input": input, "toolUseId": mapToolUseID(block.ID)})
 				case "tool_result":
+					content, images, err := convertToolResultContent(block.Content)
+					if err != nil {
+						return nil, err
+					}
+					item.Images = append(item.Images, images...)
 					item.ToolResults = append(item.ToolResults, map[string]any{
-						"content":   []map[string]string{{"text": nonEmpty(extractText(block.Content))}},
+						"content":   content,
 						"status":    map[bool]string{true: "error", false: "success"}[block.IsError],
-						"toolUseId": block.ToolUseID,
+						"toolUseId": mapToolUseID(block.ToolUseID),
 					})
 				}
 			}
@@ -513,6 +538,13 @@ type streamState struct {
 	hasActive        bool
 	hasTool          bool
 	stopReason       string
+	originalStop     string
+	stopDetails      *apicompat.AnthropicStopDetails
+	frameCount       int
+	thinkingBytes    int
+	thinkingBlocks   int
+	contentBytes     int
+	streamStarted    bool
 	toolNameMap      map[string]string
 	thinking         thinkingParser
 }
@@ -523,19 +555,28 @@ func TransformResponse(src io.Reader, dst io.Writer, model string, inputTokens i
 	return TransformResponseWithOptions(src, dst, TransformOptions{Model: model, InputTokens: inputTokens, Stream: stream})
 }
 
-func TransformResponseWithOptions(src io.Reader, dst io.Writer, opts TransformOptions) error {
+func TransformResponseWithOptions(src io.Reader, dst io.Writer, opts TransformOptions) (retErr error) {
 	state := &streamState{
 		model: opts.Model, id: "msg_" + strings.ReplaceAll(uuid.NewString(), "-", ""),
 		inputTokens: opts.InputTokens, toolNameMap: opts.ToolNameMap,
+		blocks: make([]apicompat.AnthropicContentBlock, 0),
 	}
+	defer func() {
+		if opts.OnDiagnostics != nil {
+			opts.OnDiagnostics(TransformDiagnostics{
+				RequestEffort: opts.RequestEffort, ThinkingBytes: state.thinkingBytes,
+				ThinkingBlockCount: state.thinkingBlocks, ContentBytes: state.contentBytes,
+				FrameCount:         state.frameCount,
+				OriginalStopReason: state.originalStop, UpstreamRequestID: opts.UpstreamRequestID,
+				Completed: retErr == nil,
+			})
+		}
+	}()
 	stream := opts.Stream
 	var buffered bytes.Buffer
 	sink := dst
 	if !stream {
 		sink = &buffered
-	}
-	if err := state.emitStart(sink); err != nil {
-		return err
 	}
 	for {
 		msg, err := readEvent(src)
@@ -543,12 +584,48 @@ func TransformResponseWithOptions(src io.Reader, dst io.Writer, opts TransformOp
 			break
 		}
 		if err != nil {
+			if flushErr := state.flushThinking(sink); flushErr != nil {
+				return flushErr
+			}
 			return err
 		}
-		if msg.Headers[":message-type"] == "exception" || strings.HasSuffix(msg.Headers[":event-type"], "Exception") {
-			return fmt.Errorf("kiro stream exception: %s", strings.TrimSpace(string(msg.Payload)))
+		state.frameCount++
+		if msg.Headers[":message-type"] == "error" {
+			if err := state.flushThinking(sink); err != nil {
+				return err
+			}
+			return errors.New("kiro stream error frame")
 		}
-		if err := state.consume(sink, msg.Payload); err != nil {
+		if msg.Headers[":message-type"] == "exception" || strings.HasSuffix(msg.Headers[":event-type"], "Exception") {
+			if isContentFilteredException(msg) {
+				if err := state.flushThinking(sink); err != nil {
+					return err
+				}
+				state.setStopReason("CONTENT_FILTERED")
+				var payload map[string]any
+				if json.Unmarshal(msg.Payload, &payload) == nil {
+					state.applyStopDetails(payload)
+				}
+				if !state.streamStarted {
+					if err := state.emitStart(sink); err != nil {
+						return err
+					}
+					state.streamStarted = true
+				}
+				break
+			}
+			if err := state.flushThinking(sink); err != nil {
+				return err
+			}
+			return errors.New("kiro stream exception")
+		}
+		if !state.streamStarted && hasResponseContentFrame(msg.Payload, msg.Headers[":event-type"]) {
+			if err := state.emitStart(sink); err != nil {
+				return err
+			}
+			state.streamStarted = true
+		}
+		if err := state.consume(sink, msg.Payload, msg.Headers[":event-type"]); err != nil {
 			return err
 		}
 	}
@@ -556,7 +633,19 @@ func TransformResponseWithOptions(src io.Reader, dst io.Writer, opts TransformOp
 		return err
 	}
 	if state.stopReason == "" {
-		state.stopReason = "end_turn"
+		if state.contentBytes == 0 && state.thinkingBytes == 0 && state.thinkingBlocks == 0 && !state.hasTool {
+			return errors.New("kiro stream ended without response content")
+		}
+		state.stopReason = mapStopReason("", state.hasTool)
+	}
+	if state.contentBytes == 0 && state.thinkingBytes == 0 && state.thinkingBlocks == 0 && !state.hasTool && state.stopReason != "refusal" {
+		return errors.New("kiro stream ended without response content")
+	}
+	if !state.streamStarted {
+		if err := state.emitStart(sink); err != nil {
+			return err
+		}
+		state.streamStarted = true
 	}
 	if err := state.emitFinish(sink); err != nil {
 		return err
@@ -567,10 +656,50 @@ func TransformResponseWithOptions(src io.Reader, dst io.Writer, opts TransformOp
 	stop := state.stopReason
 	response := apicompat.AnthropicResponse{
 		ID: state.id, Type: "message", Role: "assistant", Content: state.blocks,
-		Model: state.model, StopReason: &stop,
+		Model: state.model, StopReason: &stop, StopDetails: state.stopDetails,
 		Usage: state.anthropicUsage(),
 	}
 	return json.NewEncoder(dst).Encode(response)
+}
+
+func hasResponseContentFrame(payload []byte, eventType string) bool {
+	var obj map[string]any
+	if json.Unmarshal(payload, &obj) != nil {
+		return false
+	}
+	if eventType == "reasoningContentEvent" {
+		for _, field := range []string{"text", "signature", "redactedContent"} {
+			if value, ok := obj[field].(string); ok && value != "" {
+				return true
+			}
+		}
+	}
+	if content, ok := obj["content"].(string); ok && content != "" {
+		return true
+	}
+	if name, ok := obj["name"].(string); ok && name != "" {
+		return true
+	}
+	if reason, ok := obj["stopReason"].(string); ok && strings.EqualFold(strings.TrimSpace(reason), "CONTENT_FILTERED") {
+		return true
+	}
+	for _, key := range []string{"reasoningContentEvent", "reasoning_content_event"} {
+		if reasoning, ok := obj[key].(map[string]any); ok {
+			for _, field := range []string{"text", "signature", "redactedContent", "redacted_content"} {
+				if value, ok := reasoning[field].(string); ok && value != "" {
+					return true
+				}
+			}
+		}
+	}
+	for _, key := range []string{"stopDetails", "stop_details"} {
+		if details, ok := obj[key].(map[string]any); ok {
+			if _, ok := details["refusal"].(map[string]any); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *streamState) emitStart(w io.Writer) error {
@@ -582,7 +711,7 @@ func (s *streamState) emitStart(w io.Writer) error {
 	return writeSSE(w, "message_start", event)
 }
 
-func (s *streamState) consume(w io.Writer, payload []byte) error {
+func (s *streamState) consume(w io.Writer, payload []byte, eventType string) error {
 	var obj map[string]any
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.UseNumber()
@@ -590,6 +719,13 @@ func (s *streamState) consume(w io.Writer, payload []byte) error {
 		return fmt.Errorf("decode kiro event: %w", err)
 	}
 	s.applyTokenUsage(obj)
+	if reason, ok := obj["stopReason"].(string); ok {
+		s.setStopReason(reason)
+	}
+	s.applyStopDetails(obj)
+	if eventType == "reasoningContentEvent" {
+		return s.emitNativeReasoning(w, obj)
+	}
 	if content, ok := obj["content"].(string); ok {
 		return s.emitThinkingEvents(w, s.thinking.push(content))
 	}
@@ -628,7 +764,7 @@ func (s *streamState) consume(w io.Writer, payload []byte) error {
 		return s.closeBlock(w)
 	}
 	if reason, ok := obj["stopReason"].(string); ok {
-		s.stopReason = mapStopReason(reason, s.hasTool)
+		s.setStopReason(reason)
 	}
 	if toolEvent {
 		return nil
@@ -756,6 +892,50 @@ func (s *streamState) consumeToolInput(w io.Writer, input any) error {
 	return writeSSE(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": s.active, "delta": map[string]any{"type": "input_json_delta", "partial_json": fragment}})
 }
 
+func (s *streamState) emitNativeReasoning(w io.Writer, reasoning map[string]any) error {
+	text, _ := reasoning["text"].(string)
+	signature, _ := reasoning["signature"].(string)
+	redacted, _ := reasoning["redactedContent"].(string)
+	if redacted == "" {
+		redacted, _ = reasoning["redacted_content"].(string)
+	}
+	if text != "" || signature != "" {
+		if !s.hasActive || s.blocks[s.active].Type != "thinking" {
+			if err := s.startThinking(w); err != nil {
+				return err
+			}
+		}
+		if text != "" {
+			s.blocks[s.active].Thinking += text
+			s.thinkingBytes += len(text)
+			_, _ = s.outputText.WriteString(text)
+			if err := writeSSE(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": s.active, "delta": map[string]any{"type": "thinking_delta", "thinking": text}}); err != nil {
+				return err
+			}
+		}
+		if signature != "" {
+			s.blocks[s.active].Signature = signature
+			if err := writeSSE(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": s.active, "delta": map[string]any{"type": "signature_delta", "signature": signature}}); err != nil {
+				return err
+			}
+		}
+	}
+	if redacted != "" {
+		if err := s.closeBlock(w); err != nil {
+			return err
+		}
+		s.blocks = append(s.blocks, apicompat.AnthropicContentBlock{Type: "redacted_thinking", Data: redacted})
+		s.active = len(s.blocks) - 1
+		s.hasActive = true
+		s.thinkingBlocks++
+		if err := writeSSE(w, "content_block_start", map[string]any{"type": "content_block_start", "index": s.active, "content_block": map[string]any{"type": "redacted_thinking", "data": redacted}}); err != nil {
+			return err
+		}
+		return s.closeBlock(w)
+	}
+	return nil
+}
+
 func (s *streamState) flushThinking(w io.Writer) error {
 	return s.emitThinkingEvents(w, s.thinking.flushBoundary())
 }
@@ -777,6 +957,7 @@ func (s *streamState) emitThinkingEvents(w io.Writer, events []thinkingEvent) er
 				}
 			}
 			s.blocks[s.active].Thinking += event.text
+			s.thinkingBytes += len(event.text)
 			_, _ = s.outputText.WriteString(event.text)
 			if err := writeSSE(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": s.active, "delta": map[string]any{"type": "thinking_delta", "thinking": event.text}}); err != nil {
 				return err
@@ -804,6 +985,7 @@ func (s *streamState) emitText(w io.Writer, content string) error {
 		}
 	}
 	s.blocks[s.active].Text += content
+	s.contentBytes += len(content)
 	_, _ = s.outputText.WriteString(content)
 	return writeSSE(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": s.active, "delta": map[string]any{"type": "text_delta", "text": content}})
 }
@@ -815,6 +997,7 @@ func (s *streamState) startThinking(w io.Writer) error {
 	s.blocks = append(s.blocks, apicompat.AnthropicContentBlock{Type: "thinking", Thinking: ""})
 	s.active = len(s.blocks) - 1
 	s.hasActive = true
+	s.thinkingBlocks++
 	return writeSSE(w, "content_block_start", map[string]any{"type": "content_block_start", "index": s.active, "content_block": map[string]any{"type": "thinking", "thinking": ""}})
 }
 
@@ -841,7 +1024,11 @@ func (s *streamState) emitFinish(w io.Writer) error {
 	if err := s.closeBlock(w); err != nil {
 		return err
 	}
-	if err := writeSSE(w, "message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": s.stopReason, "stop_sequence": nil}, "usage": s.usageEvent()}); err != nil {
+	delta := map[string]any{"stop_reason": s.stopReason, "stop_sequence": nil}
+	if s.stopDetails != nil {
+		delta["stop_details"] = s.stopDetails
+	}
+	if err := writeSSE(w, "message_delta", map[string]any{"type": "message_delta", "delta": delta, "usage": s.usageEvent()}); err != nil {
 		return err
 	}
 	return writeSSE(w, "message_stop", map[string]any{"type": "message_stop"})
@@ -852,6 +1039,7 @@ func (s *streamState) estimatedOutputTokens() int {
 	for _, block := range s.blocks {
 		_, _ = output.WriteString(block.Text)
 		_, _ = output.WriteString(block.Thinking)
+		_, _ = output.WriteString(block.Data)
 		if block.Type == "tool_use" {
 			_, _ = output.WriteString(block.Name)
 			_, _ = output.Write(block.Input)
@@ -869,7 +1057,108 @@ func writeSSE(w io.Writer, event string, value any) error {
 	return err
 }
 
+func (s *streamState) setStopReason(reason string) {
+	if s.stopReason == "refusal" {
+		return
+	}
+	s.originalStop = sanitizedStopReason(reason)
+	s.stopReason = mapStopReason(reason, s.hasTool)
+}
+
+func sanitizedStopReason(reason string) string {
+	var result strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(reason)) {
+		if result.Len() >= 64 {
+			break
+		}
+		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' {
+			result.WriteRune(r)
+		}
+	}
+	return result.String()
+}
+
+func (s *streamState) applyStopDetails(obj map[string]any) {
+	if s == nil {
+		return
+	}
+	value, ok := obj["stopDetails"]
+	if !ok {
+		value = obj["stop_details"]
+	}
+	stopDetails, ok := value.(map[string]any)
+	if !ok {
+		return
+	}
+	refusal, ok := stopDetails["refusal"].(map[string]any)
+	if !ok {
+		return
+	}
+	category := sanitizeRefusalCategory(refusal["category"])
+	explanation := sanitizeRefusalExplanation(refusal["explanation"])
+	s.stopReason = "refusal"
+	if s.originalStop == "" {
+		s.originalStop = "CONTENT_FILTERED"
+	}
+	if category != "" || explanation != "" {
+		s.stopDetails = &apicompat.AnthropicStopDetails{Type: "refusal", Category: category, Explanation: explanation}
+	}
+}
+
+func sanitizeRefusalCategory(value any) string {
+	text, ok := value.(string)
+	if !ok {
+		return ""
+	}
+	text = strings.ToLower(strings.TrimSpace(text))
+	var result strings.Builder
+	for _, r := range text {
+		if result.Len() >= 64 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			result.WriteRune(r)
+		}
+	}
+	return result.String()
+}
+
+func sanitizeRefusalExplanation(value any) string {
+	text, ok := value.(string)
+	if !ok {
+		return ""
+	}
+	text = strings.TrimSpace(text)
+	runes := []rune(text)
+	if len(runes) > 512 {
+		text = string(runes[:512])
+	}
+	return text
+}
+
+func isContentFilteredException(msg *eventMessage) bool {
+	if msg == nil {
+		return false
+	}
+	for key, value := range msg.Headers {
+		if (strings.EqualFold(key, ":exception-type") || strings.EqualFold(key, ":event-type")) && strings.Contains(strings.ToUpper(value), "CONTENTFILTERED") {
+			return true
+		}
+	}
+	var payload struct {
+		StopReason string `json:"stopReason"`
+		Reason     string `json:"reason"`
+	}
+	if json.Unmarshal(msg.Payload, &payload) == nil {
+		return strings.EqualFold(payload.StopReason, "CONTENT_FILTERED") || strings.EqualFold(payload.Reason, "CONTENT_FILTERED")
+	}
+	return false
+}
+
 func mapStopReason(reason string, hasTool bool) string {
+	if strings.EqualFold(strings.TrimSpace(reason), "CONTENT_FILTERED") {
+		return "refusal"
+	}
 	if hasTool {
 		return "tool_use"
 	}
@@ -878,6 +1167,8 @@ func mapStopReason(reason string, hasTool bool) string {
 		return "max_tokens"
 	case "STOP_SEQUENCE":
 		return "stop_sequence"
+	case "END_TURN":
+		return "end_turn"
 	default:
 		return "end_turn"
 	}

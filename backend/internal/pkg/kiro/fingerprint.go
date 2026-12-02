@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	DefaultKiroVersion   = "0.11.107"
+	DefaultKiroVersion   = "1.4.178"
 	DefaultNodeVersion   = "22.22.0"
 	darwinSystemVersion  = "darwin#24.6.0"
 	windowsSystemVersion = "win32#10.0.22631"

@@ -3,6 +3,8 @@ package kiro
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -112,56 +114,149 @@ func imageFormat(mediaType string) string {
 	}
 }
 
-func pairToolTurns(turns []turn) []turn {
-	unpaired := map[string]int{}
-	for i, item := range turns {
-		for _, use := range item.ToolUses {
-			id, _ := use["toolUseId"].(string)
-			if id != "" {
-				unpaired[id] = i
+func mapToolUseID(id string) string {
+	if len(id) > 0 && len(id) <= 64 {
+		valid := true
+		for _, b := range []byte(id) {
+			if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-') {
+				valid = false
+				break
 			}
 		}
+		if valid {
+			return id
+		}
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "toolu_" + hex.EncodeToString(sum[:])[:58]
+}
+
+func pairToolTurns(turns []turn) []turn {
+	paired := make([]turn, 0, len(turns)+2)
+	for i, item := range turns {
+		if item.Role == "user" {
+			uses := map[string]bool{}
+			if len(paired) > 0 && paired[len(paired)-1].Role == "assistant" {
+				for _, use := range paired[len(paired)-1].ToolUses {
+					id, _ := use["toolUseId"].(string)
+					uses[id] = true
+				}
+			}
+			seen := map[string]bool{}
+			filtered := item.ToolResults[:0]
+			for _, result := range item.ToolResults {
+				id, _ := result["toolUseId"].(string)
+				if uses[id] && !seen[id] {
+					filtered = append(filtered, result)
+					seen[id] = true
+				}
+			}
+			item.ToolResults = filtered
+			var missing []string
+			for id := range uses {
+				if !seen[id] {
+					missing = append(missing, id)
+				}
+			}
+			sort.Strings(missing)
+			item.ToolResults = append(makePlaceholderToolResults(missing), item.ToolResults...)
+		} else if i > 0 && turns[i-1].Role == "assistant" && len(turns[i-1].ToolUses) > 0 && item.Role != "user" {
+			paired = append(paired, turn{Role: "user", Text: placeholder, ToolResults: placeholderResults(turns[i-1].ToolUses)})
+		}
+		paired = append(paired, item)
+	}
+	if len(turns) > 0 {
+		last := turns[len(turns)-1]
+		if last.Role == "assistant" && len(last.ToolUses) > 0 {
+			paired = append(paired, turn{Role: "user", Text: placeholder, ToolResults: placeholderResults(last.ToolUses)})
+		}
+	}
+	return paired
+}
+
+func placeholderResults(uses []map[string]any) []map[string]any {
+	ids := make([]string, 0, len(uses))
+	seen := map[string]bool{}
+	for _, use := range uses {
+		id, _ := use["toolUseId"].(string)
+		if !seen[id] {
+			ids = append(ids, id)
+			seen[id] = true
+		}
+	}
+	sort.Strings(ids)
+	return makePlaceholderToolResults(ids)
+}
+
+func mapAndValidateToolReferences(turns []turn, currentIndex int, tools []any, nameMap map[string]string) error {
+	available := map[string]bool{}
+	for _, raw := range tools {
+		outer, _ := raw.(map[string]any)
+		spec, _ := outer["toolSpecification"].(map[string]any)
+		name, _ := spec["name"].(string)
+		available[name] = true
 	}
 	for i := range turns {
-		if len(turns[i].ToolResults) == 0 {
-			continue
-		}
-		filtered := turns[i].ToolResults[:0]
 		for _, result := range turns[i].ToolResults {
-			id, _ := result["toolUseId"].(string)
-			if _, ok := unpaired[id]; !ok {
+			content, _ := result["content"].([]map[string]any)
+			for _, block := range content {
+				if block["type"] != "tool_reference" {
+					continue
+				}
+				name, _ := block["tool_name"].(string)
+				if strings.TrimSpace(name) == "" {
+					if i == currentIndex {
+						return fmt.Errorf("tool_reference requires a non-empty tool_name")
+					}
+					continue
+				}
+				mapped := mapToolName(name, nameMap)
+				if i == currentIndex && !available[mapped] {
+					return fmt.Errorf("tool_reference references %q without a tool schema in the current request", name)
+				}
+				block["tool_name"] = mapped
+			}
+		}
+	}
+	return nil
+}
+
+func convertToolResultContent(raw json.RawMessage) ([]map[string]any, []map[string]any, error) {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return []map[string]any{{"text": nonEmpty(text)}}, nil, nil
+	}
+	var blocks []map[string]any
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		return []map[string]any{{"text": nonEmpty(extractText(raw))}}, nil, nil
+	}
+	var content []map[string]any
+	var images []map[string]any
+	for _, block := range blocks {
+		switch block["type"] {
+		case "text":
+			if value, ok := block["text"].(string); ok {
+				content = append(content, map[string]any{"text": value})
+			}
+		case "image":
+			encoded, err := json.Marshal(block["source"])
+			if err != nil {
 				continue
 			}
-			filtered = append(filtered, result)
-			delete(unpaired, id)
+			var source apicompat.AnthropicImageSource
+			if json.Unmarshal(encoded, &source) == nil {
+				if image := convertImage(&source); image != nil {
+					images = append(images, image)
+				}
+			}
+		case "tool_reference":
+			content = append(content, block)
 		}
-		turns[i].ToolResults = filtered
 	}
-	if len(unpaired) == 0 {
-		return turns
+	if len(content) == 0 {
+		content = []map[string]any{{"text": placeholder}}
 	}
-
-	byTurn := map[int][]string{}
-	for id, idx := range unpaired {
-		byTurn[idx] = append(byTurn[idx], id)
-	}
-	indexes := make([]int, 0, len(byTurn))
-	for idx := range byTurn {
-		indexes = append(indexes, idx)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(indexes)))
-	for _, idx := range indexes {
-		ids := byTurn[idx]
-		sort.Strings(ids)
-		placeholders := makePlaceholderToolResults(ids)
-		if idx+1 < len(turns) && turns[idx+1].Role == "user" {
-			turns[idx+1].ToolResults = append(placeholders, turns[idx+1].ToolResults...)
-			continue
-		}
-		extra := turn{Role: "user", Text: placeholder, ToolResults: placeholders}
-		turns = append(turns[:idx+1], append([]turn{extra}, turns[idx+1:]...)...)
-	}
-	return turns
+	return content, images, nil
 }
 
 func makePlaceholderToolResults(ids []string) []map[string]any {

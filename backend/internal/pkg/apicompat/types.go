@@ -149,8 +149,16 @@ type AnthropicResponse struct {
 	Content      []AnthropicContentBlock `json:"content"`
 	Model        string                  `json:"model"`
 	StopReason   *string                 `json:"stop_reason"`
+	StopDetails  *AnthropicStopDetails   `json:"stop_details,omitempty"`
 	StopSequence *string                 `json:"stop_sequence,omitempty"`
 	Usage        AnthropicUsage          `json:"usage"`
+}
+
+// AnthropicStopDetails carries sanitized provider refusal metadata.
+type AnthropicStopDetails struct {
+	Type        string `json:"type"`
+	Category    string `json:"category,omitempty"`
+	Explanation string `json:"explanation,omitempty"`
 }
 
 // AnthropicStopReasonPtr returns a non-nil pointer to s for final stop reasons.

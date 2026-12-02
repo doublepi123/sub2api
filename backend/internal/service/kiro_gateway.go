@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -133,7 +134,19 @@ func (s *GatewayService) forwardKiroAnthropicResponse(ctx context.Context, accou
 	profileARN := strings.TrimSpace(account.GetCredential("profile_arn"))
 	built, err := kiro.BuildRequestResult(anthropicBody, mappedModel, profileARN, conversationSeed)
 	if err != nil {
-		return nil, err
+		body, _ := json.Marshal(map[string]any{
+			"type": "error",
+			"error": map[string]string{
+				"type":    "invalid_request_error",
+				"message": err.Error(),
+			},
+		})
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Status:     "400 Bad Request",
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(bytes.NewReader(body)),
+		}, nil
 	}
 
 	if built.WebSearch {
@@ -177,10 +190,61 @@ func (s *GatewayService) forwardKiroAnthropicResponse(ctx context.Context, accou
 		defer func() { _ = resp.Body.Close() }()
 		err := kiro.TransformResponseWithOptions(resp.Body, writer, kiro.TransformOptions{
 			Model: mappedModel, InputTokens: built.InputTokens, Stream: stream, ToolNameMap: built.ToolNameMap,
+			RequestEffort: kiroRequestEffort(anthropicBody), UpstreamRequestID: requestID,
+			OnDiagnostics: func(d kiro.TransformDiagnostics) {
+				slog.Info("kiro_response", "request_effort", d.RequestEffort,
+					"thinking_bytes", d.ThinkingBytes, "thinking_block_count", d.ThinkingBlockCount,
+					"content_bytes", d.ContentBytes, "frame_count", d.FrameCount, "stop_reason", d.OriginalStopReason,
+					"upstream_request_id", d.UpstreamRequestID, "completed", d.Completed)
+			},
 		})
 		_ = writer.CloseWithError(err)
 	}()
 	return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: header, Body: reader, Request: resp.Request}, nil
+}
+
+func kiroRequestEffort(body []byte) string {
+	var request struct {
+		OutputConfig *struct {
+			Effort string `json:"effort"`
+		} `json:"output_config"`
+		Thinking *struct {
+			Type         string `json:"type"`
+			BudgetTokens int    `json:"budget_tokens"`
+		} `json:"thinking"`
+	}
+	if json.Unmarshal(body, &request) != nil {
+		return ""
+	}
+	if request.OutputConfig != nil && strings.TrimSpace(request.OutputConfig.Effort) != "" {
+		return normalizedKiroEffort(request.OutputConfig.Effort)
+	}
+	if request.Thinking != nil {
+		typ := strings.ToLower(strings.TrimSpace(request.Thinking.Type))
+		switch typ {
+		case "adaptive":
+			if request.OutputConfig != nil && strings.TrimSpace(request.OutputConfig.Effort) != "" {
+				return normalizedKiroEffort(request.OutputConfig.Effort)
+			}
+			return "high"
+		case "enabled":
+			return fmt.Sprintf("enabled:%d", request.Thinking.BudgetTokens)
+		case "disabled", "":
+			return ""
+		default:
+			return typ
+		}
+	}
+	return ""
+}
+
+func normalizedKiroEffort(effort string) string {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "low", "medium", "high", "max":
+		return strings.ToLower(strings.TrimSpace(effort))
+	default:
+		return "custom"
+	}
 }
 
 func (s *GatewayService) forwardKiroWebSearch(ctx context.Context, account *Account, built *kiro.RequestBuild, mappedModel string, stream bool) (*http.Response, error) {
