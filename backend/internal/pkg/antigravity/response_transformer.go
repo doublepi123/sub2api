@@ -81,6 +81,7 @@ type ResponseTransformOptions struct {
 	// https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures
 	DropTextSignatures bool
 }
+
 // TransformGeminiToClaude 将 Gemini 响应转换为 Claude 格式（非流式）
 func TransformGeminiToClaude(geminiResp []byte, originalModel string) ([]byte, *ClaudeUsage, error) {
 	return TransformGeminiToClaudeWithOptions(geminiResp, originalModel, ResponseTransformOptions{})

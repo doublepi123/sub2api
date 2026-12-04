@@ -33,7 +33,7 @@ type StreamingProcessor struct {
 	webSearchQueries  []string
 	groundingChunks   []GeminiGroundingChunk
 	usageMapHook      UsageMapHook
-	malformedCall bool
+	malformedCall     bool
 	// thinkingSignaturePrefix 加在 thinking 块签名前；tool_use 的签名不加。
 	thinkingSignaturePrefix string
 	// dropTextSignatures 见 ResponseTransformOptions.DropTextSignatures。
