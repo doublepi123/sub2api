@@ -1055,7 +1055,7 @@ func TestAntigravityCompatMalformedFunctionCallAfterOutputEmitsError(t *testing.
 	svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, nil)
 	c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", nil)
 	body := strings.Join([]string{
-		`data: {"response":{"responseId":"resp_partial","candidates":[{"content":{"parts":[{"text":"partial"}]}}]}}`,
+		`data: {"response":{"responseId":"resp_partial","candidates":[{"content":{"parts":[{"text":"thinking before call","thought":true}]}}]}}`,
 		"",
 		`data: {"response":{"responseId":"resp_partial","candidates":[{"content":{"parts":[{"text":"","thoughtSignature":"sig-empty"}]},"finishReason":"MALFORMED_FUNCTION_CALL"}]}}`,
 		"",

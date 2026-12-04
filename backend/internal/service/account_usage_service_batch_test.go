@@ -208,6 +208,20 @@ func (r *usageErrorAccountRepo) ClearError(ctx context.Context, id int64) error 
 	return nil
 }
 
+func (r *usageErrorAccountRepo) UpdateExtra(ctx context.Context, id int64, updates map[string]any) error {
+	account, err := r.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if account.Extra == nil {
+		account.Extra = make(map[string]any, len(updates))
+	}
+	for key, value := range updates {
+		account.Extra[key] = value
+	}
+	return nil
+}
+
 func TestAccountUsageService_OpenAIQueriesPreserveRefreshError(t *testing.T) {
 	for _, scenario := range []string{"cached_expired_access", "cached_valid_access_invalid_refresh", "failed_probe_missing_access", "probe_throttled"} {
 		for _, query := range []string{"usage", "usage_batch", "forced_usage_batch", "today", "today_batch"} {

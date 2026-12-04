@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -28,8 +29,11 @@ func TestStreamingProcessorRejectsMalformedFunctionCallBeforeEmittingEvents(t *t
 	events := processor.ProcessLine(line)
 	finalEvents, _ := processor.Finish()
 
-	if len(events) != 0 || len(finalEvents) != 0 {
+	if strings.Contains(string(events), "event: message_stop") || len(finalEvents) != 0 {
 		t.Fatalf("malformed call must not be converted to a successful terminal stream: events=%q final=%q", events, finalEvents)
+	}
+	if !strings.Contains(string(events), "event: error") {
+		t.Fatalf("expected retryable error SSE event, got %q", events)
 	}
 	if !processor.MalformedFunctionCall() {
 		t.Fatal("processor did not preserve malformed function call state")
