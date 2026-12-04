@@ -38,7 +38,7 @@ func modelPageFixture(t *testing.T, ids []string, token string) []byte {
 
 func TestNewListAvailableModelsRequest_Headers(t *testing.T) {
 	// Given / When
-	req, err := NewListAvailableModelsRequest(context.Background(), "", " test-token ", "a+/=& ?")
+	req, err := NewListAvailableModelsRequest(context.Background(), "", " arn:aws:codewhisperer:us-east-1:123:profile/TEST ", " test-token ", "a+/=& ?")
 	// Then
 	require.NoError(t, err)
 	require.Equal(t, http.MethodGet, req.Method)
@@ -46,6 +46,7 @@ func TestNewListAvailableModelsRequest_Headers(t *testing.T) {
 	require.Equal(t, "q.us-east-1.amazonaws.com", req.URL.Host)
 	require.Equal(t, "/ListAvailableModels", req.URL.Path)
 	require.Equal(t, "AI_EDITOR", req.URL.Query().Get("origin"))
+	require.Equal(t, "arn:aws:codewhisperer:us-east-1:123:profile/TEST", req.URL.Query().Get("profileArn"))
 	require.Equal(t, "a+/=& ?", req.URL.Query().Get("nextToken"))
 	for key, value := range map[string]string{
 		"Authorization": "Bearer test-token", "Accept": "application/json",
@@ -58,7 +59,7 @@ func TestNewListAvailableModelsRequest_Headers(t *testing.T) {
 	require.False(t, hasTarget)
 	_, err = uuid.Parse(req.Header.Get("amz-sdk-invocation-id"))
 	require.NoError(t, err)
-	require.Equal(t, "https://q.us-east-1.amazonaws.com/ListAvailableModels?origin=AI_EDITOR", ListAvailableModelsURL("", ""))
+	require.Equal(t, "https://q.us-east-1.amazonaws.com/ListAvailableModels?origin=AI_EDITOR", ListAvailableModelsURL("", "", ""))
 }
 
 func TestListAvailableModelsHost_UsesQHost(t *testing.T) {

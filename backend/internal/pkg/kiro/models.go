@@ -21,16 +21,19 @@ func ListAvailableModelsHost(region string) string {
 	return "q." + normalizedRegion(region) + ".amazonaws.com"
 }
 
-func ListAvailableModelsURL(region, nextToken string) string {
+func ListAvailableModelsURL(region, profileARN, nextToken string) string {
 	query := url.Values{"origin": []string{ListAvailableModelsOrigin}}
+	if arn := strings.TrimSpace(profileARN); arn != "" {
+		query.Set("profileArn", arn)
+	}
 	if nextToken != "" {
 		query.Set("nextToken", nextToken)
 	}
 	return "https://" + ListAvailableModelsHost(region) + "/ListAvailableModels?" + query.Encode()
 }
 
-func NewListAvailableModelsRequest(ctx context.Context, region, accessToken, nextToken string) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ListAvailableModelsURL(region, nextToken), nil)
+func NewListAvailableModelsRequest(ctx context.Context, region, profileARN, accessToken, nextToken string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ListAvailableModelsURL(region, profileARN, nextToken), nil)
 	if err != nil {
 		return nil, err
 	}

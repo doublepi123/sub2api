@@ -33,7 +33,7 @@ func TestListAvailableModels_Live(t *testing.T) {
 			defer cancel()
 			// When
 			ids, err := CollectAvailableModels(ctx, func(ctx context.Context, nextToken string) (body []byte, status int, headers http.Header, err error) {
-				req, err := NewListAvailableModelsRequest(ctx, DefaultRegion, token, nextToken)
+				req, err := NewListAvailableModelsRequest(ctx, DefaultRegion, DefaultProfileARN, token, nextToken)
 				if err != nil {
 					return nil, 0, nil, errors.New("live request construction failed")
 				}

@@ -154,3 +154,42 @@ func TestFetchKiroAvailableModels_UsesProxyAndTLSProfile(t *testing.T) {
 	require.Equal(t, a.Concurrency, u.concurrency)
 	require.Equal(t, s.kiroTLSProfile(a), u.profile)
 }
+
+func TestFetchKiroAvailableModels_SendsProfileARNAndFallsBackOn400(t *testing.T) {
+	t.Run("configured profile_arn", func(t *testing.T) {
+		const arn = "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK"
+		s, a, u := catalogHTTPFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("profileArn") != arn {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"models":[{"modelId":"claude-opus-5.5"}]}`)
+		})
+		a.Credentials["profile_arn"] = arn
+
+		ids, err := s.FetchKiroAvailableModels(context.Background(), a)
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"claude-opus-5.5"}, ids)
+		require.Len(t, u.requests, 1)
+		require.Equal(t, arn, u.requests[0].URL.Query().Get("profileArn"))
+	})
+
+	t.Run("falls back without profileArn when upstream rejects it", func(t *testing.T) {
+		s, a, u := catalogHTTPFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("profileArn") != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"models":[{"modelId":"claude-haiku-4.5"}]}`)
+		})
+
+		ids, err := s.FetchKiroAvailableModels(context.Background(), a)
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"claude-haiku-4.5"}, ids)
+		require.Len(t, u.requests, 2)
+		require.Equal(t, kiro.DefaultProfileARN, u.requests[0].URL.Query().Get("profileArn"))
+		require.Empty(t, u.requests[1].URL.Query().Get("profileArn"))
+	})
+}
