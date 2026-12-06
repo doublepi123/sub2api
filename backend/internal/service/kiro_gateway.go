@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -85,16 +84,16 @@ func (s *GatewayService) forwardKiro(ctx context.Context, c *gin.Context, accoun
 	originalModel := parsed.Model
 	mappedModel := account.GetMappedModel(originalModel)
 	upstreamModel := kiroUpstreamModel(account, originalModel)
+	upstreamURL := kiro.RuntimeURL(account.GetCredential("region"))
 	resp, err := s.forwardKiroAnthropicResponse(ctx, account, parsed.Body.Bytes(), upstreamModel, parsed.Stream, kiroConversationSeed(parsed))
 	if err != nil {
-		if c != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"type": "error", "error": gin.H{"type": "upstream_error", "message": "Kiro upstream request failed"}})
-		}
-		return nil, err
+		return nil, s.handleUpstreamTransportError(ctx, c, account, err, OpsUpstreamErrorEvent{
+			UpstreamURL: safeUpstreamURL(upstreamURL),
+		})
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return s.handleErrorResponse(ctx, resp, c, account, originalModel)
+		return s.handleKiroUpstreamHTTPError(ctx, resp, c, account, originalModel)
 	}
 	if parsed.OnUpstreamAccepted != nil {
 		parsed.OnUpstreamAccepted()
@@ -178,29 +177,18 @@ func (s *GatewayService) forwardKiroAnthropicResponse(ctx context.Context, accou
 
 	header := resp.Header.Clone()
 	header.Set("Content-Type", map[bool]string{true: "text/event-stream", false: "application/json"}[stream])
-	requestID := header.Get("x-amzn-requestid")
-	if requestID == "" {
-		requestID = header.Get("x-amz-request-id")
-	}
+	requestID := firstHeaderValue(header, "x-amzn-requestid", "x-amz-request-id")
 	if requestID != "" {
 		header.Set("x-request-id", requestID)
 	}
-	reader, writer := io.Pipe()
-	go func() {
-		defer func() { _ = resp.Body.Close() }()
-		err := kiro.TransformResponseWithOptions(resp.Body, writer, kiro.TransformOptions{
-			Model: mappedModel, InputTokens: built.InputTokens, Stream: stream, ToolNameMap: built.ToolNameMap,
-			RequestEffort: kiroRequestEffort(anthropicBody), UpstreamRequestID: requestID,
-			OnDiagnostics: func(d kiro.TransformDiagnostics) {
-				slog.Info("kiro_response", "request_effort", d.RequestEffort,
-					"thinking_bytes", d.ThinkingBytes, "thinking_block_count", d.ThinkingBlockCount,
-					"content_bytes", d.ContentBytes, "frame_count", d.FrameCount, "stop_reason", d.OriginalStopReason,
-					"upstream_request_id", d.UpstreamRequestID, "completed", d.Completed)
-			},
-		})
-		_ = writer.CloseWithError(err)
-	}()
-	return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: header, Body: reader, Request: resp.Request}, nil
+	return openKiroTransformedResponse(ctx, resp, header, kiro.TransformOptions{
+		Model:             mappedModel,
+		InputTokens:       built.InputTokens,
+		Stream:            stream,
+		ToolNameMap:       built.ToolNameMap,
+		RequestEffort:     kiroRequestEffort(anthropicBody),
+		UpstreamRequestID: requestID,
+	})
 }
 
 func kiroRequestEffort(body []byte) string {

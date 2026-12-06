@@ -1,12 +1,16 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,11 +314,210 @@ func TestForwardKiroRejectsContentlessUpstreamAtGatewayBoundary(t *testing.T) {
 			resp, err := svc.forwardKiroAnthropicResponse(context.Background(), account, body, "claude-haiku-4.5", stream, "")
 			require.NoError(t, err)
 			defer func() { _ = resp.Body.Close() }()
+			require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+			require.Equal(t, "kiro-req-empty", resp.Header.Get("x-request-id"))
 			out, err := io.ReadAll(resp.Body)
-			require.ErrorContains(t, err, "without response content")
-			require.Empty(t, out)
+			require.NoError(t, err)
+			require.Contains(t, string(out), "without response content")
 		})
 	}
+}
+
+type blockingUpstreamBody struct {
+	first      bytes.Reader
+	unblock    chan struct{}
+	closedOnce sync.Once
+	closedCh   chan struct{}
+}
+
+func newBlockingUpstreamBody(first []byte) *blockingUpstreamBody {
+	b := &blockingUpstreamBody{
+		unblock:  make(chan struct{}),
+		closedCh: make(chan struct{}),
+	}
+	b.first.Reset(first)
+	return b
+}
+
+func (b *blockingUpstreamBody) Read(p []byte) (int, error) {
+	if b.first.Len() > 0 {
+		return b.first.Read(p)
+	}
+	<-b.unblock
+	return 0, io.ErrUnexpectedEOF
+}
+
+func (b *blockingUpstreamBody) Close() error {
+	b.closedOnce.Do(func() {
+		close(b.closedCh)
+		close(b.unblock)
+	})
+	return nil
+}
+
+type failingKiroTransportUpstream struct {
+	err error
+}
+
+func (u failingKiroTransportUpstream) Do(*http.Request, string, int64, int) (*http.Response, error) {
+	return nil, u.err
+}
+
+func (u failingKiroTransportUpstream) DoWithTLS(*http.Request, string, int64, int, *tlsfingerprint.Profile) (*http.Response, error) {
+	return nil, u.err
+}
+
+func encodeTestKiroEventStreamFrame(messageType, typeHeaderKey, typeHeaderVal string, payload []byte) []byte {
+	var headers bytes.Buffer
+	writeHdr := func(k, v string) {
+		headers.WriteByte(byte(len(k)))
+		headers.WriteString(k)
+		headers.WriteByte(7)
+		headers.WriteByte(byte(len(v) >> 8))
+		headers.WriteByte(byte(len(v)))
+		headers.WriteString(v)
+	}
+	writeHdr(":message-type", messageType)
+	writeHdr(typeHeaderKey, typeHeaderVal)
+	hdrBytes := headers.Bytes()
+	totalLen := uint32(12 + len(hdrBytes) + len(payload) + 4)
+	var frame bytes.Buffer
+	var prelude [8]byte
+	prelude[0], prelude[1], prelude[2], prelude[3] = byte(totalLen>>24), byte(totalLen>>16), byte(totalLen>>8), byte(totalLen)
+	hdrLen := uint32(len(hdrBytes))
+	prelude[4], prelude[5], prelude[6], prelude[7] = byte(hdrLen>>24), byte(hdrLen>>16), byte(hdrLen>>8), byte(hdrLen)
+	frame.Write(prelude[:])
+	preludeCRC := crc32.ChecksumIEEE(prelude[:])
+	frame.Write([]byte{byte(preludeCRC >> 24), byte(preludeCRC >> 16), byte(preludeCRC >> 8), byte(preludeCRC)})
+	frame.Write(hdrBytes)
+	frame.Write(payload)
+	msgCRC := crc32.ChecksumIEEE(frame.Bytes())
+	frame.Write([]byte{byte(msgCRC >> 24), byte(msgCRC >> 16), byte(msgCRC >> 8), byte(msgCRC)})
+	return frame.Bytes()
+}
+
+type kiroRateLimitRepoStub struct {
+	AccountRepository
+	rateLimitedID int64
+}
+
+func (r *kiroRateLimitRepoStub) SetRateLimited(_ context.Context, id int64, _ time.Time) error {
+	r.rateLimitedID = id
+	return nil
+}
+
+func (r *kiroRateLimitRepoStub) SetTempUnschedulable(_ context.Context, _ int64, _ time.Time, _ string) error {
+	return nil
+}
+
+func TestForwardKiroFailsOverWithoutWritingResponseOnTransportAndPreOutputErrors(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("transport error returns UpstreamFailoverError without writing 502", func(t *testing.T) {
+		repo := &kiroRateLimitRepoStub{}
+		svc := &GatewayService{
+			accountRepo:      repo,
+			httpUpstream:     failingKiroTransportUpstream{err: errors.New("connection reset by peer")},
+			rateLimitService: &RateLimitService{accountRepo: repo},
+		}
+		account := &Account{ID: 91, Platform: PlatformKiro, Type: AccountTypeOAuth, Credentials: map[string]any{
+			"access_token": "valid-access", "region": "us-east-1",
+		}}
+		parsed := mustParseKiroSeedRequest(t, `{"model":"claude-opus-5-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+		res, err := svc.forwardKiro(context.Background(), c, account, parsed)
+		require.Nil(t, res)
+		var failoverErr *UpstreamFailoverError
+		require.ErrorAs(t, err, &failoverErr)
+		require.False(t, c.Writer.Written(), "forwardKiro must leave c.Writer unwritten so account/channel failover can proceed")
+	})
+
+	t.Run("pre-output ThrottlingException returns 429 UpstreamFailoverError without writing", func(t *testing.T) {
+		frame := encodeTestKiroEventStreamFrame("exception", ":exception-type", "ThrottlingException", []byte(`{"message":"Rate exceeded"}`))
+		repo := &kiroRateLimitRepoStub{}
+		svc := &GatewayService{
+			accountRepo: repo,
+			httpUpstream: &kiroForwardUpstream{response: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"x-amzn-requestid": []string{"req-throttle"}},
+				Body:       io.NopCloser(bytes.NewReader(frame)),
+			}},
+			rateLimitService: &RateLimitService{accountRepo: repo},
+		}
+		account := &Account{ID: 92, Platform: PlatformKiro, Type: AccountTypeOAuth, Credentials: map[string]any{
+			"access_token": "valid-access", "region": "us-east-1",
+		}}
+		parsed := mustParseKiroSeedRequest(t, `{"model":"claude-opus-5-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+		res, err := svc.forwardKiro(context.Background(), c, account, parsed)
+		require.Nil(t, res)
+		var failoverErr *UpstreamFailoverError
+		require.ErrorAs(t, err, &failoverErr)
+		require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode)
+		require.Equal(t, int64(92), repo.rateLimitedID)
+		require.False(t, c.Writer.Written())
+	})
+
+	t.Run("pre-output context length exceeded writes 400 invalid_request_error without failover", func(t *testing.T) {
+		frame := encodeTestKiroEventStreamFrame("exception", ":exception-type", "ContentLengthExceededException", []byte(`{"message":"Input is too long"}`))
+		repo := &kiroRateLimitRepoStub{}
+		svc := &GatewayService{
+			accountRepo: repo,
+			httpUpstream: &kiroForwardUpstream{response: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"x-amzn-requestid": []string{"req-ctx"}},
+				Body:       io.NopCloser(bytes.NewReader(frame)),
+			}},
+			rateLimitService: &RateLimitService{accountRepo: repo},
+		}
+		account := &Account{ID: 93, Platform: PlatformKiro, Type: AccountTypeOAuth, Credentials: map[string]any{
+			"access_token": "valid-access", "region": "us-east-1",
+		}}
+		parsed := mustParseKiroSeedRequest(t, `{"model":"claude-opus-5-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`, nil)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+		res, err := svc.forwardKiro(context.Background(), c, account, parsed)
+		require.Nil(t, res)
+		require.Error(t, err)
+		var failoverErr *UpstreamFailoverError
+		require.False(t, errors.As(err, &failoverErr), "client input-too-long 400 must not trigger account failover")
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Contains(t, rec.Body.String(), "Input is too long")
+	})
+
+	t.Run("closing downstream stream body closes blocked upstream body immediately", func(t *testing.T) {
+		firstFrame := encodeTestKiroEventStreamFrame("event", ":event-type", "assistantResponseEvent", []byte(`{"content":"hello from opus"}`))
+		upstreamBody := newBlockingUpstreamBody(firstFrame)
+		svc := &GatewayService{
+			httpUpstream: &kiroForwardUpstream{response: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"x-amzn-requestid": []string{"req-close"}},
+				Body:       upstreamBody,
+			}},
+		}
+		account := &Account{ID: 94, Platform: PlatformKiro, Type: AccountTypeOAuth, Credentials: map[string]any{
+			"access_token": "valid-access", "region": "us-east-1",
+		}}
+		body := []byte(`{"model":"claude-opus-5-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		resp, err := svc.forwardKiroAnthropicResponse(context.Background(), account, body, "claude-opus-5.5", true, "")
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		require.NoError(t, resp.Body.Close())
+		select {
+		case <-upstreamBody.closedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("closing downstream body did not close upstream Kiro response body")
+		}
+	})
 }
 
 type kiroAccountTestRepo struct {

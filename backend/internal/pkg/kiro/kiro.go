@@ -487,7 +487,7 @@ func TransformResponseWithOptions(src io.Reader, dst io.Writer, opts TransformOp
 			if err := state.flushThinking(sink); err != nil {
 				return err
 			}
-			return errors.New("kiro stream error frame")
+			return classifyStreamFailure(msg, true)
 		}
 		if msg.Headers[":message-type"] == "exception" || strings.HasSuffix(msg.Headers[":event-type"], "Exception") {
 			if isContentFilteredException(msg) {
@@ -507,10 +507,26 @@ func TransformResponseWithOptions(src io.Reader, dst io.Writer, opts TransformOp
 				}
 				break
 			}
+			if isContentLengthExceededException(msg) {
+				if err := state.flushThinking(sink); err != nil {
+					return err
+				}
+				if state.contentBytes > 0 || state.thinkingBytes > 0 || state.thinkingBlocks > 0 || state.hasTool {
+					state.setStopReason("MAX_TOKENS")
+					if !state.streamStarted {
+						if err := state.emitStart(sink); err != nil {
+							return err
+						}
+						state.streamStarted = true
+					}
+					break
+				}
+				return classifyStreamFailure(msg, false)
+			}
 			if err := state.flushThinking(sink); err != nil {
 				return err
 			}
-			return errors.New("kiro stream exception")
+			return classifyStreamFailure(msg, false)
 		}
 		if !state.streamStarted && hasResponseContentFrame(msg.Payload, msg.Headers[":event-type"]) {
 			if err := state.emitStart(sink); err != nil {
@@ -527,12 +543,12 @@ func TransformResponseWithOptions(src io.Reader, dst io.Writer, opts TransformOp
 	}
 	if state.stopReason == "" {
 		if state.contentBytes == 0 && state.thinkingBytes == 0 && state.thinkingBlocks == 0 && !state.hasTool {
-			return errors.New("kiro stream ended without response content")
+			return ErrEmptyStream
 		}
 		state.stopReason = mapStopReason("", state.hasTool)
 	}
 	if state.contentBytes == 0 && state.thinkingBytes == 0 && state.thinkingBlocks == 0 && !state.hasTool && state.stopReason != "refusal" {
-		return errors.New("kiro stream ended without response content")
+		return ErrEmptyStream
 	}
 	if !state.streamStarted {
 		if err := state.emitStart(sink); err != nil {
