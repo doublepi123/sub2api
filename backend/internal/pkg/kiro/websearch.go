@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -185,7 +186,7 @@ func formatPageAge(ms int64) string {
 		return ""
 	}
 	t := time.UnixMilli(ms).UTC()
-	return t.Format("January") + " " + itoa(t.Day()) + ", " + itoa(t.Year())
+	return t.Format("January") + " " + strconv.Itoa(t.Day()) + ", " + strconv.Itoa(t.Year())
 }
 
 func webSearchSummary(query string, results []WebSearchResult) string {

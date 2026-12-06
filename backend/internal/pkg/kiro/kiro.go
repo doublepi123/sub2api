@@ -27,18 +27,10 @@ const (
 
 var Models = []string{
 	"auto", "claude-opus-5", "claude-sonnet-5", "claude-opus-4.8", "claude-fable-5.1",
-	"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "claude-opus-5.5", "claude-sonnet-5.5", "claude-opus-4.7",
+	"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5", "claude-opus-4.7",
 	"claude-opus-4.6", "claude-sonnet-4.6", "claude-opus-4.5",
 	"claude-sonnet-4.5", "claude-sonnet-4", "claude-haiku-4.5",
-	"deepseek-3.2", "minimax-m2.5", "minimax-m2.1", "glm-5", "qwen3-coder-next",
-}
-
-type turn struct {
-	Role        string
-	Text        string
-	Images      []map[string]any
-	ToolUses    []map[string]any
-	ToolResults []map[string]any
+	"deepseek-3.2", "minimax-m2.5", "minimax-m2.1", "glm-5", "grok-4.7", "kimi-k3", "qwen3-coder-next",
 }
 
 // RequestBuild is the converted Kiro payload plus metadata needed by the gateway.
@@ -133,7 +125,7 @@ func BuildRequestResult(body []byte, model, profileARN, conversationSeed string)
 		profileARN = DefaultProfileARN
 	}
 
-	turns, err := convertTurns(req.Messages)
+	turns, err := convertTurns(req.Messages, model)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +133,8 @@ func BuildRequestResult(body []byte, model, profileARN, conversationSeed string)
 	if req.Thinking == nil && (isThinkingModelAlias(req.Model) || isThinkingModelAlias(model)) {
 		req.Thinking = &apicompat.AnthropicThinking{Type: "adaptive"}
 	}
-	prefix := generateThinkingPrefix(req)
+	additionalFields := buildAdditionalModelRequestFields(req, model)
+	prefix := generateThinkingPrefixForModel(req, model, additionalFields != nil)
 	if prefix != "" && !hasThinkingTags(system) {
 		if system != "" {
 			system = prefix + "\n" + system
@@ -211,10 +204,14 @@ func BuildRequestResult(body []byte, model, profileARN, conversationSeed string)
 		},
 		"history": history,
 	}
-	payload, err := json.Marshal(map[string]any{
+	reqBody := map[string]any{
 		"conversationState": state,
 		"profileArn":        profileARN,
-	})
+	}
+	if additionalFields != nil {
+		reqBody["additionalModelRequestFields"] = additionalFields
+	}
+	payload, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("encode kiro request: %w", err)
 	}
@@ -222,114 +219,10 @@ func BuildRequestResult(body []byte, model, profileARN, conversationSeed string)
 		Payload:     payload,
 		InputTokens: estimateTokens(body),
 		ToolNameMap: nameMap,
-		Thinking:    prefix != "",
+		Thinking:    additionalFields != nil || prefix != "",
 		WebSearch:   IsStandaloneWebSearch(req.Tools),
 		SearchQuery: ExtractWebSearchQuery(req.Messages),
 	}, nil
-}
-
-func convertTurns(messages []apicompat.AnthropicMessage) ([]turn, error) {
-	result := make([]turn, 0, len(messages))
-	for _, msg := range messages {
-		role := strings.ToLower(strings.TrimSpace(msg.Role))
-		if role != "assistant" {
-			role = "user"
-		}
-		item := turn{Role: role}
-		var plain string
-		if err := json.Unmarshal(msg.Content, &plain); err == nil {
-			item.Text = plain
-		} else {
-			var blocks []apicompat.AnthropicContentBlock
-			if err := json.Unmarshal(msg.Content, &blocks); err != nil {
-				return nil, fmt.Errorf("decode %s message content: %w", role, err)
-			}
-			var texts []string
-			var thinkingParts []string
-			for _, block := range blocks {
-				switch block.Type {
-				case "text":
-					if strings.TrimSpace(block.Text) != "" {
-						texts = append(texts, block.Text)
-					}
-				case "thinking":
-					if strings.TrimSpace(block.Thinking) != "" {
-						thinkingParts = append(thinkingParts, block.Thinking)
-					}
-				case "image":
-					if img := convertImage(block.Source); img != nil {
-						item.Images = append(item.Images, img)
-					}
-				case "tool_use":
-					var input any = map[string]any{}
-					if len(block.Input) > 0 {
-						_ = json.Unmarshal(block.Input, &input)
-					}
-					item.ToolUses = append(item.ToolUses, map[string]any{"name": block.Name, "input": input, "toolUseId": mapToolUseID(block.ID)})
-				case "tool_result":
-					content, images, err := convertToolResultContent(block.Content)
-					if err != nil {
-						return nil, err
-					}
-					item.Images = append(item.Images, images...)
-					item.ToolResults = append(item.ToolResults, map[string]any{
-						"content":   content,
-						"status":    map[bool]string{true: "error", false: "success"}[block.IsError],
-						"toolUseId": mapToolUseID(block.ToolUseID),
-					})
-				}
-			}
-			item.Text = wrapAssistantThinking(strings.Join(thinkingParts, ""), strings.Join(texts, "\n"), len(item.ToolUses) > 0)
-		}
-		result = append(result, item)
-	}
-	return result, nil
-}
-
-func normalizeTurns(input []turn) []turn {
-	merged := make([]turn, 0, len(input)+2)
-	for _, item := range input {
-		if len(merged) == 0 && item.Role != "user" {
-			merged = append(merged, turn{Role: "user", Text: placeholder})
-		}
-		if len(merged) > 0 && merged[len(merged)-1].Role == item.Role {
-			if item.Role == "user" {
-				merged = append(merged, turn{Role: "assistant", Text: placeholder})
-			} else {
-				merged = append(merged, turn{Role: "user", Text: placeholder})
-			}
-		}
-		if strings.TrimSpace(item.Text) == "" && len(item.ToolUses) == 0 && len(item.ToolResults) == 0 && len(item.Images) == 0 {
-			item.Text = placeholder
-		}
-		merged = append(merged, item)
-	}
-	return merged
-}
-
-func encodeHistoryTurn(item turn, model string) any {
-	if item.Role == "assistant" {
-		msg := map[string]any{"content": assistantContent(item)}
-		if len(item.ToolUses) > 0 {
-			msg["toolUses"] = item.ToolUses
-		}
-		return map[string]any{"assistantResponseMessage": msg}
-	}
-	msg := map[string]any{"content": nonEmpty(item.Text), "modelId": model, "origin": "AI_EDITOR"}
-	if len(item.Images) > 0 {
-		msg["images"] = item.Images
-	}
-	if len(item.ToolResults) > 0 {
-		msg["userInputMessageContext"] = map[string]any{"toolResults": item.ToolResults}
-	}
-	return map[string]any{"userInputMessage": msg}
-}
-
-func assistantContent(item turn) string {
-	if len(item.ToolUses) > 0 && strings.TrimSpace(item.Text) == "" {
-		return " "
-	}
-	return nonEmpty(item.Text)
 }
 
 func convertTools(tools []apicompat.AnthropicTool, nameMap map[string]string) []any {
@@ -998,7 +891,11 @@ func (s *streamState) startThinking(w io.Writer) error {
 	s.active = len(s.blocks) - 1
 	s.hasActive = true
 	s.thinkingBlocks++
-	return writeSSE(w, "content_block_start", map[string]any{"type": "content_block_start", "index": s.active, "content_block": map[string]any{"type": "thinking", "thinking": ""}})
+	return writeSSE(w, "content_block_start", map[string]any{
+		"type":          "content_block_start",
+		"index":         s.active,
+		"content_block": map[string]any{"type": "thinking", "thinking": "", "signature": ""},
+	})
 }
 
 func (s *streamState) startText(w io.Writer) error {
@@ -1015,7 +912,18 @@ func (s *streamState) closeBlock(w io.Writer) error {
 	if !s.hasActive {
 		return nil
 	}
-	err := writeSSE(w, "content_block_stop", map[string]any{"type": "content_block_stop", "index": s.active})
+	idx := s.active
+	if s.blocks[idx].Type == "thinking" && s.blocks[idx].Signature == "" {
+		s.blocks[idx].Signature = thinkingSignaturePlaceholder
+		if err := writeSSE(w, "content_block_delta", map[string]any{
+			"type":  "content_block_delta",
+			"index": idx,
+			"delta": map[string]any{"type": "signature_delta", "signature": thinkingSignaturePlaceholder},
+		}); err != nil {
+			return err
+		}
+	}
+	err := writeSSE(w, "content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})
 	s.hasActive = false
 	return err
 }

@@ -66,13 +66,6 @@ func TestThinkingParserSkipsQuotedStartTag(t *testing.T) {
 	require.Equal(t, "see `<thinking>` mentioned", concatText(events))
 }
 
-func TestWrapAssistantThinking(t *testing.T) {
-	require.Equal(t, "<thinking>plan</thinking>\n\nanswer", wrapAssistantThinking("plan", "answer", false))
-	require.Equal(t, "<thinking>plan</thinking>", wrapAssistantThinking("plan", "", true))
-	require.Equal(t, " ", wrapAssistantThinking("", "", true))
-	require.Equal(t, "answer", wrapAssistantThinking("", "answer", false))
-}
-
 func TestFindCharBoundaryDoesNotSplitUTF8(t *testing.T) {
 	s := "你好"
 	pos := findCharBoundary(s, 1)

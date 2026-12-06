@@ -1,6 +1,7 @@
 package kiro
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -24,16 +25,26 @@ var thinkingQuoteChars = func() (out [256]bool) {
 }()
 
 func generateThinkingPrefix(req apicompat.AnthropicRequest) string {
-	if req.Thinking == nil {
+	return generateThinkingPrefixForModel(req, "", false)
+}
+
+func generateThinkingPrefixForModel(req apicompat.AnthropicRequest, modelID string, hasNativeFields bool) string {
+	if hasNativeFields || req.Thinking == nil {
 		return ""
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Thinking.Type)) {
 	case "enabled":
+		if modelID != "" && modelSupportsNativeReasoning(modelID) {
+			effort := selectNativeReasoningEffort(req, modelID)
+			return "<thinking_mode>adaptive</thinking_mode><thinking_effort>" + effort + "</thinking_effort>"
+		}
 		return "<thinking_mode>enabled</thinking_mode><max_thinking_length>" +
-			itoa(req.Thinking.BudgetTokens) + "</max_thinking_length>"
+			strconv.Itoa(req.Thinking.BudgetTokens) + "</max_thinking_length>"
 	case "adaptive":
 		effort := "high"
-		if req.OutputConfig != nil {
+		if modelID != "" {
+			effort = selectNativeReasoningEffort(req, modelID)
+		} else if req.OutputConfig != nil {
 			if v := strings.TrimSpace(req.OutputConfig.Effort); v != "" {
 				effort = v
 			}
@@ -46,28 +57,6 @@ func generateThinkingPrefix(req apicompat.AnthropicRequest) string {
 
 func hasThinkingTags(content string) bool {
 	return strings.Contains(content, "<thinking_mode>") || strings.Contains(content, "<max_thinking_length>")
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }
 
 type thinkingEventKind int
@@ -268,18 +257,4 @@ func findRealThinkingEndTagAtBufferEnd(buffer string) (int, bool) {
 	return findTaggedPosition(buffer, thinkingEndTag, func(after string) bool {
 		return strings.TrimSpace(after) == ""
 	})
-}
-
-func wrapAssistantThinking(thinking, text string, hasToolUse bool) string {
-	thinking = strings.TrimSpace(thinking)
-	if thinking != "" {
-		if strings.TrimSpace(text) != "" {
-			return "<thinking>" + thinking + "</thinking>\n\n" + text
-		}
-		return "<thinking>" + thinking + "</thinking>"
-	}
-	if strings.TrimSpace(text) == "" && hasToolUse {
-		return " "
-	}
-	return text
 }

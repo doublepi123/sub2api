@@ -104,7 +104,7 @@ func TestBuildRequestConvertsHistoryToolsAndSanitizesSchema(t *testing.T) {
 	require.Regexp(t, uuidV4RE, state["agentContinuationId"])
 }
 
-func TestBuildRequestInjectsThinkingPrefixAndHistoryThinking(t *testing.T) {
+func TestBuildRequestInjectsThinkingPrefixAndOmitsUnsignedHistoryThinking(t *testing.T) {
 	body := []byte(`{
       "model":"claude-haiku-4.5",
       "thinking":{"type":"enabled","budget_tokens":2048},
@@ -119,12 +119,14 @@ func TestBuildRequestInjectsThinkingPrefixAndHistoryThinking(t *testing.T) {
 	require.True(t, built.Thinking)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(built.Payload, &got))
+	require.NotContains(t, got, "additionalModelRequestFields")
 	history := requireSlice(t, requireMap(t, got["conversationState"])["history"])
 	first := requireMap(t, requireMap(t, history[0])["userInputMessage"])
 	require.Contains(t, first["content"], "<thinking_mode>enabled</thinking_mode><max_thinking_length>2048</max_thinking_length>")
 	require.Contains(t, first["content"], "be careful")
 	assistant := requireMap(t, requireMap(t, history[1])["assistantResponseMessage"])
-	require.Equal(t, "<thinking>plan</thinking>\n\nok", assistant["content"])
+	require.Equal(t, "ok", assistant["content"])
+	require.NotContains(t, assistant, "reasoningContent")
 }
 
 func TestBuildRequestInjectsThinkingPairWithoutSystem(t *testing.T) {
@@ -153,6 +155,7 @@ func TestBuildRequestThinkingAliasesEnableAdaptiveThinkingOnWire(t *testing.T) {
 		{"claude-fable-5-1-thinking", "claude-fable-5.1"},
 		{"claude-opus-5-5-thinking", "claude-opus-5.5"},
 		{"claude-sonnet-5-5-thinking", "claude-sonnet-5.5"},
+		{"claude-haiku-5-5-thinking", "claude-haiku-5.5"},
 	} {
 		t.Run(model.alias, func(t *testing.T) {
 			body := []byte(`{"model":"` + model.alias + `","messages":[{"role":"user","content":"hi"}]}`)
@@ -161,12 +164,13 @@ func TestBuildRequestThinkingAliasesEnableAdaptiveThinkingOnWire(t *testing.T) {
 			require.True(t, built.Thinking)
 			var payload map[string]any
 			require.NoError(t, json.Unmarshal(built.Payload, &payload))
+			fields := requireMap(t, payload["additionalModelRequestFields"])
+			require.Equal(t, map[string]any{"effort": "high"}, fields["output_config"])
 			state := requireMap(t, payload["conversationState"])
-			history := requireSlice(t, state["history"])
-			user := requireMap(t, requireMap(t, history[0])["userInputMessage"])
-			require.Contains(t, user["content"], "<thinking_mode>adaptive</thinking_mode><thinking_effort>high</thinking_effort>")
+			require.Empty(t, state["history"])
 			current := requireMap(t, requireMap(t, state["currentMessage"])["userInputMessage"])
 			require.Equal(t, model.resolved, current["modelId"])
+			require.NotContains(t, string(built.Payload), "<thinking_mode>")
 		})
 	}
 }
@@ -422,6 +426,7 @@ func TestTransformResponseSplitsThinkingBlocksAndRestoresToolName(t *testing.T) 
 	require.Contains(t, stream, `"type":"thinking"`)
 	require.Contains(t, stream, `"type":"thinking_delta"`)
 	require.Contains(t, stream, `"thinking":"plan"`)
+	require.Contains(t, stream, `"signature":"kiro-rs-thinking-signature","type":"signature_delta"`)
 	require.Contains(t, stream, `"text":"hello"`)
 	require.Contains(t, stream, `"name":"lookup-original"`)
 }
@@ -439,6 +444,7 @@ func TestTransformResponseBufferedThinkingJSON(t *testing.T) {
 	content := requireSlice(t, response["content"])
 	require.Equal(t, "thinking", requireMap(t, content[0])["type"])
 	require.Equal(t, "secret", requireMap(t, content[0])["thinking"])
+	require.Equal(t, thinkingSignaturePlaceholder, requireMap(t, content[0])["signature"])
 	require.Equal(t, "visible", requireMap(t, content[1])["text"])
 }
 

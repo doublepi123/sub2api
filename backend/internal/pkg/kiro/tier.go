@@ -83,6 +83,8 @@ var modelAliases = map[string]string{
 	"claude-sonnet-4-20250514":   "claude-sonnet-4",
 	"claude-haiku-4-5":           "claude-haiku-4.5",
 	"claude-haiku-4-5-20251001":  "claude-haiku-4.5",
+	"claude-haiku-5-5":           "claude-haiku-5.5",
+	"claude-haiku-5-5-thinking":  "claude-haiku-5.5",
 	"claude-fable-5-1":           "claude-fable-5.1",
 	"claude-fable-5-1-thinking":  "claude-fable-5.1",
 	"claude-opus-5-5":            "claude-opus-5.5",
