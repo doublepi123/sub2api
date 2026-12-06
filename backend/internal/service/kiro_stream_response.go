@@ -151,10 +151,8 @@ func openKiroTransformedResponse(
 
 func syntheticKiroErrorResponse(rawResp *http.Response, baseHeader http.Header, statusCode int, errType, message string) *http.Response {
 	errHeader := make(http.Header)
-	if baseHeader != nil {
-		for k, vv := range baseHeader {
-			errHeader[k] = append([]string(nil), vv...)
-		}
+	for k, vv := range baseHeader {
+		errHeader[k] = append([]string(nil), vv...)
 	}
 	errHeader.Set("Content-Type", "application/json")
 	payload, _ := json.Marshal(map[string]any{

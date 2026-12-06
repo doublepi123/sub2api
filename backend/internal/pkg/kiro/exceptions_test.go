@@ -36,7 +36,7 @@ func TestTransformResponseContentLengthExceededAfterOutputCompletesAsMaxTokens(t
 						} `json:"delta"`
 					}
 					if json.Unmarshal([]byte(raw), &ev) == nil {
-						assembled.WriteString(ev.Delta.Text)
+						_, _ = assembled.WriteString(ev.Delta.Text)
 					}
 				}
 				require.Equal(t, "long answer prefix that hit generation limit", assembled.String())

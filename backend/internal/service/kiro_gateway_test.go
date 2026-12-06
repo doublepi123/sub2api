@@ -370,12 +370,12 @@ func (u failingKiroTransportUpstream) DoWithTLS(*http.Request, string, int64, in
 func encodeTestKiroEventStreamFrame(messageType, typeHeaderKey, typeHeaderVal string, payload []byte) []byte {
 	var headers bytes.Buffer
 	writeHdr := func(k, v string) {
-		headers.WriteByte(byte(len(k)))
-		headers.WriteString(k)
-		headers.WriteByte(7)
-		headers.WriteByte(byte(len(v) >> 8))
-		headers.WriteByte(byte(len(v)))
-		headers.WriteString(v)
+		_ = headers.WriteByte(byte(len(k)))
+		_, _ = headers.WriteString(k)
+		_ = headers.WriteByte(7)
+		_ = headers.WriteByte(byte(len(v) >> 8))
+		_ = headers.WriteByte(byte(len(v)))
+		_, _ = headers.WriteString(v)
 	}
 	writeHdr(":message-type", messageType)
 	writeHdr(typeHeaderKey, typeHeaderVal)
@@ -386,13 +386,13 @@ func encodeTestKiroEventStreamFrame(messageType, typeHeaderKey, typeHeaderVal st
 	prelude[0], prelude[1], prelude[2], prelude[3] = byte(totalLen>>24), byte(totalLen>>16), byte(totalLen>>8), byte(totalLen)
 	hdrLen := uint32(len(hdrBytes))
 	prelude[4], prelude[5], prelude[6], prelude[7] = byte(hdrLen>>24), byte(hdrLen>>16), byte(hdrLen>>8), byte(hdrLen)
-	frame.Write(prelude[:])
+	_, _ = frame.Write(prelude[:])
 	preludeCRC := crc32.ChecksumIEEE(prelude[:])
-	frame.Write([]byte{byte(preludeCRC >> 24), byte(preludeCRC >> 16), byte(preludeCRC >> 8), byte(preludeCRC)})
-	frame.Write(hdrBytes)
-	frame.Write(payload)
+	_, _ = frame.Write([]byte{byte(preludeCRC >> 24), byte(preludeCRC >> 16), byte(preludeCRC >> 8), byte(preludeCRC)})
+	_, _ = frame.Write(hdrBytes)
+	_, _ = frame.Write(payload)
 	msgCRC := crc32.ChecksumIEEE(frame.Bytes())
-	frame.Write([]byte{byte(msgCRC >> 24), byte(msgCRC >> 16), byte(msgCRC >> 8), byte(msgCRC)})
+	_, _ = frame.Write([]byte{byte(msgCRC >> 24), byte(msgCRC >> 16), byte(msgCRC >> 8), byte(msgCRC)})
 	return frame.Bytes()
 }
 
