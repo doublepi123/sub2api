@@ -167,7 +167,7 @@ func isASCIISentenceTailByte(b byte) bool {
 
 func findGluedVisibleSplit(s string) int {
 	for i := 1; i < len(s)-1; i++ {
-		if isSentencePunct(s[i]) && isASCIISentenceTailByte(s[i-1]) && !(s[i] == '.' && i >= 2 && s[i-1] == '.') && startsVisibleAnswerAfterPunct(s[i+1:]) {
+		if isSentencePunct(s[i]) && isASCIISentenceTailByte(s[i-1]) && (s[i] != '.' || i < 2 || s[i-1] != '.') && startsVisibleAnswerAfterPunct(s[i+1:]) {
 			return i + 1
 		}
 	}

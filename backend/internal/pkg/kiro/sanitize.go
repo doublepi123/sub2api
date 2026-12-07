@@ -13,7 +13,6 @@ const (
 func sanitizeAssistantHistoryText(s string) (string, bool) {
 	cleaned, dropped := stripTaggedReasoningSpans(s)
 	if after, ok := trimAssistantThoughtHeader(cleaned); ok {
-		dropped = true
 		if splitIdx := findAssistantVisibleSplit(after); splitIdx >= 0 {
 			return strings.TrimSpace(after[splitIdx:]), true
 		}
@@ -90,7 +89,7 @@ func findAssistantVisibleSplit(s string) int {
 	}
 	for i := 1; i < len(s)-1; i++ {
 		b := s[i]
-		if (b == '.' || b == '!' || b == '?') && isKiroSentenceTailByte(s[i-1]) && !(b == '.' && i >= 2 && s[i-1] == '.') && startsVisibleReplyTail(s[i+1:]) {
+		if (b == '.' || b == '!' || b == '?') && isKiroSentenceTailByte(s[i-1]) && (b != '.' || i < 2 || s[i-1] != '.') && startsVisibleReplyTail(s[i+1:]) {
 			return i + 1
 		}
 	}
