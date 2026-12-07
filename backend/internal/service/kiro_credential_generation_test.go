@@ -93,7 +93,7 @@ func TestKiroCatalogScope_SwapPaidToFreeSocialCredentials_InvalidatesCatalog(t *
 	credentials["access_token"] = "FREE-ACCESS"
 
 	// When: the real account update replaces only the principal's tokens.
-	updated, err := NewAccountService(repo, nil).Update(context.Background(), account.ID, UpdateAccountRequest{Credentials: &credentials})
+	updated, err := NewAccountService(repo, nil, nil).Update(context.Background(), account.ID, UpdateAccountRequest{Credentials: &credentials})
 
 	// Then: the stored paid catalog cannot authorize Opus for the free principal.
 	require.NoError(t, err)
@@ -178,7 +178,7 @@ func TestKiroCatalogScope_PrincipalReplacement_PreservesGenerationWithExtra(t *t
 					if withExtra {
 						req.Extra = &extra
 					}
-					updated, err = NewAccountService(repo, nil).Update(context.Background(), account.ID, req)
+					updated, err = NewAccountService(repo, nil, nil).Update(context.Background(), account.ID, req)
 				}
 
 				// Then: generation advances from the stored value, retaining the catalog.

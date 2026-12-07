@@ -47,7 +47,7 @@ func TestAccountService_ConcurrentBulkThenSinglePrincipalWrite(t *testing.T) {
 			if adminEntry {
 				got, err = (&adminServiceImpl{accountRepo: repo}).UpdateAccount(ctx, a.ID, &UpdateAccountInput{Credentials: credentials})
 			} else {
-				got, err = NewAccountService(repo, nil).Update(ctx, a.ID, UpdateAccountRequest{Credentials: &credentials})
+				got, err = NewAccountService(repo, nil, nil).Update(ctx, a.ID, UpdateAccountRequest{Credentials: &credentials})
 			}
 			// Then: B advances the generation and retains, but invalidates, A's catalog.
 			require.NoError(t, err)

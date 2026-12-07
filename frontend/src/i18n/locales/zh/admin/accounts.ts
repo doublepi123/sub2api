@@ -134,6 +134,16 @@ export default {
       usageWindowsHint: '展示上游官方用量窗口和余额，例如 OpenAI/Claude 滚动窗口与 Kiro 月度 Credits。额度由上游平台设定，并非 sub2api 配置，会按上游规定的时间自动重置。',
       ollamaCloud: {
         title: 'Ollama Cloud 用量',
+        accountMode: {
+          title: '账号模式',
+          legacy: 'Legacy（滚动窗口）',
+          legacyDesc: '按官方 5h / 7d 滚动窗口配额计费与监控',
+          credits: 'Credits（月度信用池）',
+          creditsDesc: '按月度美元信用额度计费与监控',
+          monthlyCreditUsd: '月度信用额度（USD）',
+          monthlyCreditUsdPlaceholder: '例如 60',
+          monthlyCreditUsdInvalid: '月度信用额度须为正数'
+        },
         sessionSecurityHint: '浏览器会话会加密落库，且只发送到固定的 Ollama 官方设置页。',
         configured: '已配置',
         notConfigured: '未配置',
@@ -153,6 +163,7 @@ export default {
         sevenDay: '7 天',
         sevenDayShort: '7d',
         balance: '余额',
+        monthlyPoolShort: '月池',
         models: '模型',
         status: '状态',
         updatedAt: '更新时间',
@@ -160,6 +171,11 @@ export default {
         unauthorized: '会话已过期',
         failed: '刷新失败',
         windowWithReset: '已用 {percent}，{reset} 重置',
+        eligibleReason: {
+          platform_not_eligible: '平台不在 Ollama Cloud 用量白名单内',
+          wrong_account_type: '仅 API Key 账号支持用量查询',
+          unsupported_base_url: 'base_url 非官方 ollama.com，无法查询用量'
+        },
         loadFailed: '加载 Ollama Cloud 用量设置失败',
         sessionSaved: 'Ollama 浏览器会话已保存',
         sessionSaveFailed: '保存 Ollama 浏览器会话失败',
@@ -330,6 +346,7 @@ export default {
         minimax: 'MiniMax',
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
+        ollama_cloud: 'Ollama Cloud',
       },
       cnProviders: {
         accountMode: {
