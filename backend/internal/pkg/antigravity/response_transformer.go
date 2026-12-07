@@ -250,7 +250,7 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 	if part.Thought {
 		p.applyExtractedSegments(p.thoughtExtractor.flushBeforeNonText())
 		p.appendThinkingPart(part.Text, signature)
-	} else if part.InlineData == nil {
+	} else if part.Text != "" || p.thoughtExtractor.inBareSpanWithoutSignature(signature) {
 		p.applyExtractedSegments(p.thoughtExtractor.feedText(part.Text, signature))
 	}
 

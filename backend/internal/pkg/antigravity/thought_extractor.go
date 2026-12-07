@@ -49,6 +49,10 @@ func (e *leakedThoughtExtractor) feedText(text, signature string) []thoughtSegme
 	}
 }
 
+func (e *leakedThoughtExtractor) inBareSpanWithoutSignature(signature string) bool {
+	return e.state == thoughtStateBare && e.emittedThoughtInSpan && signature == ""
+}
+
 func (e *leakedThoughtExtractor) flushBeforeNonText() []thoughtSegment {
 	var out []thoughtSegment
 	switch e.state {

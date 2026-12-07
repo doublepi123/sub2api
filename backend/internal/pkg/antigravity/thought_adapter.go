@@ -26,7 +26,7 @@ func (p *StreamingProcessor) dispatchPart(part *GeminiPart) []byte {
 	if part.Thought {
 		_, _ = result.Write(p.processExtractedSegments(p.thoughtExtractor.flushBeforeNonText()))
 		_, _ = result.Write(p.processThinking(part.Text, signature))
-	} else if part.InlineData == nil {
+	} else if part.Text != "" || p.thoughtExtractor.inBareSpanWithoutSignature(signature) {
 		_, _ = result.Write(p.processExtractedSegments(p.thoughtExtractor.feedText(part.Text, signature)))
 	}
 
