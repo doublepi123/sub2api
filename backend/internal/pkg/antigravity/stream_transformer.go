@@ -38,6 +38,7 @@ type StreamingProcessor struct {
 	thinkingSignaturePrefix string
 	// dropTextSignatures 见 ResponseTransformOptions.DropTextSignatures。
 	dropTextSignatures bool
+	thoughtExtractor   leakedThoughtExtractor
 
 	// 累计 usage
 	inputTokens       int
@@ -275,42 +276,7 @@ func (p *StreamingProcessor) emitMessageStart(v1Resp *V1InternalResponse) []byte
 
 // processPart 处理单个 part
 func (p *StreamingProcessor) processPart(part *GeminiPart) []byte {
-	var result bytes.Buffer
-	signature := part.ThoughtSignature
-
-	// 1. FunctionCall 处理
-	if part.FunctionCall != nil {
-		// 先处理 trailingSignature
-		if p.trailingSignature != "" {
-			_, _ = result.Write(p.endBlock())
-			_, _ = result.Write(p.emitEmptyThinkingWithSignature(p.trailingSignature))
-			p.trailingSignature = ""
-		}
-
-		_, _ = result.Write(p.processFunctionCall(part.FunctionCall, signature))
-		return result.Bytes()
-	}
-
-	// 2. Text 处理
-	if part.Text != "" || part.Thought {
-		if part.Thought {
-			_, _ = result.Write(p.processThinking(part.Text, signature))
-		} else {
-			if p.dropTextSignatures {
-				signature = ""
-			}
-			_, _ = result.Write(p.processText(part.Text, signature))
-		}
-	}
-
-	// 3. InlineData (Image) 处理
-	if part.InlineData != nil && part.InlineData.Data != "" {
-		markdownImg := fmt.Sprintf("![image](data:%s;base64,%s)",
-			part.InlineData.MimeType, part.InlineData.Data)
-		_, _ = result.Write(p.processText(markdownImg, ""))
-	}
-
-	return result.Bytes()
+	return p.dispatchPart(part)
 }
 
 func (p *StreamingProcessor) captureGrounding(grounding *GeminiGroundingMetadata) {
@@ -544,6 +510,7 @@ func (p *StreamingProcessor) emitFinish(finishReason string) []byte {
 	if p.streamFailed {
 		return nil
 	}
+	flushedSegs := p.processExtractedSegments(p.thoughtExtractor.flushBeforeNonText())
 	// 模型产出无效且没有输出 text 或 tool_use：发可重试的 error 事件，Claude 客户端会重发请求。
 	// 思考块不算：开启思考时，无效调用之前几乎总有思考摘要。
 	if invalidOutputFinishReasons[finishReason] && !p.visibleContent {
@@ -562,6 +529,7 @@ func (p *StreamingProcessor) emitFinish(finishReason string) []byte {
 	}
 
 	var result bytes.Buffer
+	_, _ = result.Write(flushedSegs)
 
 	// 关闭最后一个块
 	_, _ = result.Write(p.endBlock())

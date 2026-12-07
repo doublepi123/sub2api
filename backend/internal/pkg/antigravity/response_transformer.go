@@ -151,6 +151,7 @@ type NonStreamingProcessor struct {
 	hasToolCall       bool
 	// dropTextSignatures 见 ResponseTransformOptions.DropTextSignatures。
 	dropTextSignatures bool
+	thoughtExtractor   leakedThoughtExtractor
 }
 
 // NewNonStreamingProcessor 创建非流式响应处理器
@@ -180,6 +181,7 @@ func (p *NonStreamingProcessor) Process(geminiResp *GeminiResponse, responseID, 
 	}
 
 	// 刷新剩余内容
+	p.applyExtractedSegments(p.thoughtExtractor.flushBeforeNonText())
 	p.flushThinking()
 	p.flushText()
 
@@ -202,6 +204,7 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 
 	// 1. FunctionCall 处理
 	if part.FunctionCall != nil {
+		p.applyExtractedSegments(p.thoughtExtractor.flushBeforeNonText())
 		p.flushThinking()
 		p.flushText()
 
@@ -244,72 +247,16 @@ func (p *NonStreamingProcessor) processPart(part *GeminiPart) {
 	}
 
 	// 2. Text 处理
-	if part.Text != "" || part.Thought {
-		if part.Thought {
-			// Thinking part
-			p.flushText()
-
-			// 处理 trailingSignature
-			if p.trailingSignature != "" {
-				p.flushThinking()
-				p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-					Type:      "thinking",
-					Thinking:  "",
-					Signature: p.trailingSignature,
-				})
-				p.trailingSignature = ""
-			}
-
-			p.thinkingBuilder += part.Text
-			if signature != "" {
-				p.thinkingSignature = signature
-			}
-		} else {
-			if p.dropTextSignatures {
-				signature = ""
-			}
-			// 普通 Text
-			if part.Text == "" {
-				// 空 text 带签名 - 暂存
-				if signature != "" {
-					p.trailingSignature = signature
-				}
-				return
-			}
-
-			p.flushThinking()
-
-			// 处理之前的 trailingSignature
-			if p.trailingSignature != "" {
-				p.flushText()
-				p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-					Type:      "thinking",
-					Thinking:  "",
-					Signature: p.trailingSignature,
-				})
-				p.trailingSignature = ""
-			}
-
-			// 非空 text 带签名 - 特殊处理：先输出 text，再输出空 thinking 块
-			if signature != "" {
-				p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-					Type: "text",
-					Text: part.Text,
-				})
-				p.contentBlocks = append(p.contentBlocks, ClaudeContentItem{
-					Type:      "thinking",
-					Thinking:  "",
-					Signature: signature,
-				})
-			} else {
-				// 普通 text (无签名) - 累积到 builder
-				p.textBuilder += part.Text
-			}
-		}
+	if part.Thought {
+		p.applyExtractedSegments(p.thoughtExtractor.flushBeforeNonText())
+		p.appendThinkingPart(part.Text, signature)
+	} else if part.InlineData == nil {
+		p.applyExtractedSegments(p.thoughtExtractor.feedText(part.Text, signature))
 	}
 
 	// 3. InlineData (Image) 处理
 	if part.InlineData != nil && part.InlineData.Data != "" {
+		p.applyExtractedSegments(p.thoughtExtractor.flushBeforeNonText())
 		p.flushThinking()
 		markdownImg := fmt.Sprintf("![image](data:%s;base64,%s)",
 			part.InlineData.MimeType, part.InlineData.Data)
@@ -324,6 +271,7 @@ func (p *NonStreamingProcessor) processGrounding(grounding *GeminiGroundingMetad
 		return
 	}
 
+	p.applyExtractedSegments(p.thoughtExtractor.flushBeforeNonText())
 	p.flushThinking()
 	p.flushText()
 	p.textBuilder += groundingText

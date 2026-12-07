@@ -573,6 +573,11 @@ func buildContents(messages []ClaudeMessage, toolIDToName map[string]string, isT
 
 		if role == "model" {
 			seenModel = true
+			var strippedLeaked bool
+			parts, strippedLeaked = sanitizeModelHistoryParts(parts, allowDummyThought)
+			if strippedLeaked {
+				strippedThinking = true
+			}
 			if len(pendingNotices) > 0 {
 				contents = append(contents, GeminiContent{Role: "user", Parts: pendingNotices})
 				pendingNotices = nil
