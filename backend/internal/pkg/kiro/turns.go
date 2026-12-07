@@ -51,6 +51,11 @@ func convertTurns(messages []apicompat.AnthropicMessage, model string) ([]turn, 
 		item := turn{Role: role, KeepThinking: keepThinking}
 		var plain string
 		if err := json.Unmarshal(msg.Content, &plain); err == nil {
+			if role == "assistant" {
+				var dropped bool
+				plain, dropped = sanitizeAssistantHistoryText(plain)
+				item.DroppedReasoning = item.DroppedReasoning || dropped
+			}
 			item.Text = plain
 		} else {
 			var blocks []apicompat.AnthropicContentBlock
@@ -61,8 +66,14 @@ func convertTurns(messages []apicompat.AnthropicMessage, model string) ([]turn, 
 			for _, block := range blocks {
 				switch block.Type {
 				case "text":
-					if strings.TrimSpace(block.Text) != "" {
-						texts = append(texts, block.Text)
+					txt := block.Text
+					if role == "assistant" {
+						var dropped bool
+						txt, dropped = sanitizeAssistantHistoryText(txt)
+						item.DroppedReasoning = item.DroppedReasoning || dropped
+					}
+					if strings.TrimSpace(txt) != "" {
+						texts = append(texts, txt)
 					}
 				case "thinking":
 					item.DroppedReasoning = true
