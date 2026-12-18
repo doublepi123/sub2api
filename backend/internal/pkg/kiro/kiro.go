@@ -111,6 +111,11 @@ func BuildRequest(body []byte, model, profileARN, conversationSeed string) ([]by
 }
 
 func BuildRequestResult(body []byte, model, profileARN, conversationSeed string) (*RequestBuild, error) {
+	return BuildRequestWithEfforts(body, model, profileARN, conversationSeed, nil)
+}
+
+// BuildRequestWithEfforts uses the selected account's output_config.effort enum when available.
+func BuildRequestWithEfforts(body []byte, model, profileARN, conversationSeed string, efforts []string) (*RequestBuild, error) {
 	var req apicompat.AnthropicRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, fmt.Errorf("decode anthropic request: %w", err)
@@ -133,7 +138,7 @@ func BuildRequestResult(body []byte, model, profileARN, conversationSeed string)
 	if req.Thinking == nil && (isThinkingModelAlias(req.Model) || isThinkingModelAlias(model)) {
 		req.Thinking = &apicompat.AnthropicThinking{Type: "adaptive"}
 	}
-	additionalFields := buildAdditionalModelRequestFields(req, model)
+	additionalFields := buildAdditionalModelRequestFields(req, model, efforts)
 	prefix := generateThinkingPrefixForModel(req, model, additionalFields != nil)
 	if prefix != "" && !hasThinkingTags(system) {
 		if system != "" {

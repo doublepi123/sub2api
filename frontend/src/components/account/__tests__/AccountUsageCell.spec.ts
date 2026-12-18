@@ -981,6 +981,16 @@ describe('AccountUsageCell', () => {
     expect(badge.attributes('title')).toContain('qwen3-coder-next')
   })
 
+  it('Kiro 目录提示按模型显示倍率、单位与推理档位', async () => {
+    const badge = await mountKiroCatalogBadge({
+      detected_model_catalog: makeCatalog({
+        models: [{ model_id: 'claude-haiku-4.5', rate_multiplier: 0.5, rate_unit: 'Credit', supported_efforts: ['low', 'high'] }]
+      })
+    })
+    expect(badge.attributes('title')).toContain('claude-haiku-4.5 · 0.5× Credit · low, high')
+    expect(badge.attributes('title')).not.toContain('auto ·')
+  })
+
   it('Kiro 25 小时前成功的目录渲染 expired 状态', async () => {
     const badge = await mountKiroCatalogBadge({
       detected_model_catalog: makeCatalog({

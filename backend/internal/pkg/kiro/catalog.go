@@ -27,18 +27,19 @@ const (
 )
 
 type ModelCatalog struct {
-	WriteVersion                int64        `json:"write_version,omitempty"`
-	SchemaVersion               int          `json:"schema_version"`
-	Source                      string       `json:"source"`
-	State                       CatalogState `json:"state"`
-	ModelIDs                    []string     `json:"model_ids"`
-	ScopeFingerprint            string       `json:"scope_fingerprint"`
-	LastSuccessAt               string       `json:"last_success_at"`
-	LastAttemptAt               string       `json:"last_attempt_at"`
-	LastAttemptScopeFingerprint string       `json:"last_attempt_scope_fingerprint,omitempty"`
-	LastErrorCode               string       `json:"last_error_code"`
-	ConsecutiveFailures         int          `json:"consecutive_failures,omitempty"`
-	NextAttemptAt               string       `json:"next_attempt_at,omitempty"`
+	WriteVersion                int64           `json:"write_version,omitempty"`
+	SchemaVersion               int             `json:"schema_version"`
+	Source                      string          `json:"source"`
+	State                       CatalogState    `json:"state"`
+	ModelIDs                    []string        `json:"model_ids"`
+	Models                      []ModelMetadata `json:"models,omitempty"`
+	ScopeFingerprint            string          `json:"scope_fingerprint"`
+	LastSuccessAt               string          `json:"last_success_at"`
+	LastAttemptAt               string          `json:"last_attempt_at"`
+	LastAttemptScopeFingerprint string          `json:"last_attempt_scope_fingerprint,omitempty"`
+	LastErrorCode               string          `json:"last_error_code"`
+	ConsecutiveFailures         int             `json:"consecutive_failures,omitempty"`
+	NextAttemptAt               string          `json:"next_attempt_at,omitempty"`
 }
 
 // CatalogNextAttempt returns the earliest time a new probe may run, and whether
@@ -82,16 +83,53 @@ func (c ModelCatalog) EffectiveState(now time.Time) CatalogState {
 }
 
 func (c ModelCatalog) Contains(modelID string) bool {
-	wanted := strings.ToLower(strings.TrimSpace(modelID))
+	wanted := NormalizeCatalogModelID(modelID)
 	if wanted == "" {
 		return false
 	}
 	for _, id := range c.ModelIDs {
-		if strings.ToLower(strings.TrimSpace(id)) == wanted {
+		if NormalizeCatalogModelID(id) == wanted {
 			return true
 		}
 	}
 	return false
+}
+
+func catalogModelLookupKeys(modelID string) []string {
+	raw := NormalizeCatalogModelID(modelID)
+	if raw == "" {
+		return nil
+	}
+	keys := []string{raw}
+	if normalized := NormalizeCatalogModelID(NormalizeModelAlias(strings.TrimSpace(modelID))); normalized != raw {
+		keys = append(keys, normalized)
+	}
+	return keys
+}
+
+// ModelMetadataFor returns persisted metadata for a model using normalized
+// (trimmed, case-insensitive, and alias-normalized) lookup.
+func (c ModelCatalog) ModelMetadataFor(modelID string) (ModelMetadata, bool) {
+	keys := catalogModelLookupKeys(modelID)
+	for _, key := range keys {
+		for _, metadata := range c.Models {
+			if NormalizeCatalogModelID(metadata.ModelID) == key {
+				return metadata, true
+			}
+		}
+	}
+	return ModelMetadata{}, false
+}
+
+// SupportedEfforts returns the effort levels declared for a model in this
+// catalog, using normalized lookup. Missing entries or empty declarations yield
+// an empty slice.
+func (c ModelCatalog) SupportedEfforts(modelID string) []string {
+	metadata, ok := c.ModelMetadataFor(modelID)
+	if !ok || len(metadata.SupportedEfforts) == 0 {
+		return nil
+	}
+	return append([]string(nil), metadata.SupportedEfforts...)
 }
 
 type ScopeInputs struct {

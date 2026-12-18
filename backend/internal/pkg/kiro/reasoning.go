@@ -3,6 +3,7 @@ package kiro
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -116,21 +117,35 @@ func normalizeEffortForModel(modelID, raw string) string {
 	return trimmed
 }
 
-func selectNativeReasoningEffort(req apicompat.AnthropicRequest, modelID string) string {
+func requestedEffort(req apicompat.AnthropicRequest) string {
 	if req.OutputConfig != nil && strings.TrimSpace(req.OutputConfig.Effort) != "" {
-		return normalizeEffortForModel(modelID, req.OutputConfig.Effort)
+		return strings.ToLower(strings.TrimSpace(req.OutputConfig.Effort))
 	}
 	if req.Thinking != nil && strings.EqualFold(strings.TrimSpace(req.Thinking.Type), "enabled") && req.Thinking.BudgetTokens > 0 {
-		return normalizeEffortForModel(modelID, effortFromBudgetTokens(req.Thinking.BudgetTokens))
+		return effortFromBudgetTokens(req.Thinking.BudgetTokens)
 	}
-	return normalizeEffortForModel(modelID, "high")
+	return "high"
 }
 
-func buildAdditionalModelRequestFields(req apicompat.AnthropicRequest, modelID string) map[string]any {
-	if req.Thinking != nil && strings.EqualFold(strings.TrimSpace(req.Thinking.Type), "disabled") {
+func selectNativeReasoningEffort(req apicompat.AnthropicRequest, modelID string) string {
+	return normalizeEffortForModel(modelID, requestedEffort(req))
+}
+
+func buildAdditionalModelRequestFields(req apicompat.AnthropicRequest, modelID string, efforts []string) map[string]any {
+	if !nativeReasoningRequested(req, modelID) {
 		return nil
 	}
-	if !modelSupportsNativeReasoning(modelID) || !nativeReasoningRequested(req, modelID) {
+	if len(efforts) > 0 {
+		effort := requestedEffort(req)
+		if !slices.Contains(efforts, effort) {
+			effort = "high"
+			if !slices.Contains(efforts, effort) {
+				effort = efforts[0]
+			}
+		}
+		return map[string]any{"output_config": map[string]any{"effort": effort}}
+	}
+	if !modelSupportsNativeReasoning(modelID) {
 		return nil
 	}
 	effort := selectNativeReasoningEffort(req, modelID)

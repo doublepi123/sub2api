@@ -1655,6 +1655,12 @@ export interface KiroModelCatalog {
   source: string
   state: KiroModelCatalogState
   model_ids: string[]
+  models?: Array<{
+    model_id: string
+    rate_multiplier?: number
+    rate_unit?: string
+    supported_efforts?: string[]
+  }>
   scope_fingerprint: string
   last_success_at: string
   last_attempt_at: string

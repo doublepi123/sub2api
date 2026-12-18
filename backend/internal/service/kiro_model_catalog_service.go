@@ -30,7 +30,19 @@ func (s *AccountUsageService) RefreshKiroModelCatalog(ctx context.Context, accou
 		return previous, errors.New("kiro model catalog conditional repository is required")
 	}
 	fingerprint := account.kiroCatalogScopeFingerprint()
-	ids, probeErr := s.kiroCatalogFetcher.FetchKiroAvailableModels(ctx, account)
+	var ids []string
+	var metadata []kiro.ModelMetadata
+	var probeErr error
+	if detailed, ok := s.kiroCatalogFetcher.(KiroModelCatalogDetailFetcher); ok {
+		var available []kiro.AvailableModel
+		available, probeErr = detailed.FetchKiroAvailableModelDetails(ctx, account)
+		if probeErr == nil {
+			ids = kiro.AvailableModelIDs(available)
+			metadata = kiro.ModelMetadataFromAvailableModels(available)
+		}
+	} else {
+		ids, probeErr = s.kiroCatalogFetcher.FetchKiroAvailableModels(ctx, account)
+	}
 	if errors.Is(kiroCatalogLeaseCause(ctx), ErrKiroCatalogLeaseLost) {
 		return previous, errors.Join(probeErr, ErrKiroCatalogLeaseLost)
 	}
@@ -69,6 +81,11 @@ func (s *AccountUsageService) RefreshKiroModelCatalog(ctx context.Context, accou
 		catalog.SchemaVersion = kiro.CatalogSchemaVersion
 		catalog.Source = kiro.CatalogSource
 		catalog.ModelIDs = append([]string{}, ids...)
+		if len(metadata) > 0 {
+			catalog.Models = append([]kiro.ModelMetadata(nil), metadata...)
+		} else {
+			catalog.Models = nil
+		}
 		catalog.ScopeFingerprint = fingerprint
 		catalog.LastSuccessAt = catalog.LastAttemptAt
 		catalog.State = kiro.CatalogStateReady

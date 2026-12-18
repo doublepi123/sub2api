@@ -1540,7 +1540,15 @@ const kiroCatalogTitle = computed(() => {
   if (kiroCatalogAge.value) {
     lines.push(t('admin.accounts.usageWindow.kiroCatalogAge', { age: kiroCatalogAge.value }))
   }
-  if (catalog && catalog.model_ids.length > 0) lines.push(...catalog.model_ids)
+  if (catalog) {
+    const models = new Map(catalog.models?.map(model => [model.model_id.toLowerCase(), model]))
+    for (const id of catalog.model_ids) {
+      const model = models.get(id.toLowerCase())
+      const rate = model?.rate_multiplier != null ? `${model.rate_multiplier}×` : ''
+      const units = [rate, model?.rate_unit].filter(Boolean).join(' ')
+      lines.push([id, units, model?.supported_efforts?.join(', ')].filter(Boolean).join(' · '))
+    }
+  }
   return lines.join('\n')
 })
 

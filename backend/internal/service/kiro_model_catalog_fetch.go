@@ -15,7 +15,22 @@ type KiroModelCatalogFetcher interface {
 	FetchKiroAvailableModels(ctx context.Context, account *Account) ([]string, error)
 }
 
+// KiroModelCatalogDetailFetcher is implemented by fetchers that can return
+// per-model metadata alongside the catalog IDs. Older fetchers remain supported
+// through KiroModelCatalogFetcher and simply contribute IDs without metadata.
+type KiroModelCatalogDetailFetcher interface {
+	FetchKiroAvailableModelDetails(ctx context.Context, account *Account) ([]kiro.AvailableModel, error)
+}
+
 func (s *GatewayService) FetchKiroAvailableModels(ctx context.Context, account *Account) ([]string, error) {
+	models, err := s.FetchKiroAvailableModelDetails(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	return kiro.AvailableModelIDs(models), nil
+}
+
+func (s *GatewayService) FetchKiroAvailableModelDetails(ctx context.Context, account *Account) ([]kiro.AvailableModel, error) {
 	if account == nil || account.Platform != PlatformKiro {
 		return nil, errors.New("kiro account is required")
 	}
@@ -27,7 +42,7 @@ func (s *GatewayService) FetchKiroAvailableModels(ctx context.Context, account *
 	if profileARN == "" {
 		profileARN = kiro.DefaultProfileARN
 	}
-	fetchWithProfile := func(arn string) ([]string, error) {
+	fetchWithProfile := func(arn string) ([]kiro.AvailableModel, error) {
 		doPage := func(ctx context.Context, nextToken string) ([]byte, int, http.Header, error) {
 			req, err := kiro.NewListAvailableModelsRequest(ctx, account.GetCredential("region"), arn, accessToken, nextToken)
 			if err != nil {
@@ -53,7 +68,7 @@ func (s *GatewayService) FetchKiroAvailableModels(ctx context.Context, account *
 			}
 			return body, resp.StatusCode, resp.Header, nil
 		}
-		ids, err := kiro.CollectAvailableModels(ctx, doPage)
+		models, err := kiro.CollectAvailableModelDetails(ctx, doPage)
 		var httpErr *kiro.CatalogHTTPError
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusUnauthorized {
 			accessToken, err = s.kiroAccessToken(ctx, account, true)
@@ -61,14 +76,14 @@ func (s *GatewayService) FetchKiroAvailableModels(ctx context.Context, account *
 				return nil, err
 			}
 			// A refreshed token starts a new catalog snapshot; discard every old page and cursor.
-			return kiro.CollectAvailableModels(ctx, doPage)
+			return kiro.CollectAvailableModelDetails(ctx, doPage)
 		}
-		return ids, err
+		return models, err
 	}
-	ids, err := fetchWithProfile(profileARN)
+	models, err := fetchWithProfile(profileARN)
 	var httpErr *kiro.CatalogHTTPError
 	if profileARN != "" && errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusBadRequest || httpErr.StatusCode == http.StatusForbidden) {
 		return fetchWithProfile("")
 	}
-	return ids, err
+	return models, err
 }

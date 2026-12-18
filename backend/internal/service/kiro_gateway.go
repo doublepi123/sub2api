@@ -131,7 +131,11 @@ func (s *GatewayService) forwardKiro(ctx context.Context, c *gin.Context, accoun
 // binary response; stream controls only the synthetic response format.
 func (s *GatewayService) forwardKiroAnthropicResponse(ctx context.Context, account *Account, anthropicBody []byte, mappedModel string, stream bool, conversationSeed string) (*http.Response, error) {
 	profileARN := strings.TrimSpace(account.GetCredential("profile_arn"))
-	built, err := kiro.BuildRequestResult(anthropicBody, mappedModel, profileARN, conversationSeed)
+	var efforts []string
+	if catalog, ok := KiroAccountModelCatalog(account); ok {
+		efforts = catalog.SupportedEfforts(mappedModel)
+	}
+	built, err := kiro.BuildRequestWithEfforts(anthropicBody, mappedModel, profileARN, conversationSeed, efforts)
 	if err != nil {
 		body, _ := json.Marshal(map[string]any{
 			"type": "error",

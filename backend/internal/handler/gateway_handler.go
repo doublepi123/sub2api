@@ -1444,11 +1444,20 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 		source := modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
-		writeAllowlistedModelsList(c, platform, apiKey.Group.ModelAllowlist.FilterForListing(source))
+		filtered := apiKey.Group.ModelAllowlist.FilterForListing(source)
+		if platform == service.PlatformKiro {
+			h.writeKiroModelsList(c, groupID, filtered)
+			return
+		}
+		writeAllowlistedModelsList(c, platform, filtered)
 		return
 	}
 
 	if len(availableModels) > 0 || (platform == service.PlatformOpenAI && availableModels != nil) {
+		if platform == service.PlatformKiro {
+			h.writeKiroModelsList(c, groupID, availableModels)
+			return
+		}
 		writeModelsList(c, platform, availableModels)
 		return
 	}
@@ -1468,7 +1477,7 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		return
 	}
 	if platform == service.PlatformKiro {
-		writeModelsList(c, platform, kiro.Models)
+		h.writeKiroModelsList(c, groupID, kiro.Models)
 		return
 	}
 	if platform == service.PlatformAntigravity {
