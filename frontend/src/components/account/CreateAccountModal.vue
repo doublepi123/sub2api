@@ -336,10 +336,23 @@
             >
               {{ t('admin.accounts.kiro.social') }}
             </button>
+            <button
+              type="button"
+              data-testid="kiro-auth-method-organization"
+              @click="selectKiroAuthMethod('organization')"
+              :class="[
+                'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-all',
+                kiroAuthMethod === 'organization'
+                  ? 'bg-white text-cyan-700 shadow-sm dark:bg-dark-600 dark:text-cyan-300'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+              ]"
+            >
+              {{ t('admin.accounts.kiro.organization') }}
+            </button>
           </div>
         </div>
 
-        <div>
+        <div v-if="kiroAuthMethod !== 'organization'">
           <label class="input-label">{{ t('admin.accounts.kiro.entryMethod') }}</label>
           <div class="mt-2 flex rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
             <button
@@ -370,6 +383,13 @@
             </button>
           </div>
         </div>
+
+        <KiroOrganizationFields
+          v-if="kiroAuthMethod === 'organization'"
+          v-model:input-method="kiroOrganizationInputMethod"
+          v-model:email="kiroOrganizationEmail"
+          v-model:start-url="kiroOrganizationStartUrl"
+        />
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <template v-if="kiroShowsManualCredentials">
@@ -4162,7 +4182,9 @@
         :show-manual-option="true"
         :initial-input-method="'manual'"
         :platform="form.platform"
-        :text-scope="form.platform === 'kiro' && kiroAuthMethod === 'social' ? 'kiroSocial' : ''"
+        :text-scope="kiroOAuthTextScope"
+        :preserve-callback-url="form.platform === 'kiro' && kiroAuthMethod === 'organization'"
+        :status-message="kiroOAuthStatusMessage"
         :show-project-id="geminiOAuthType === 'code_assist'"
         @generate-url="handleGenerateUrl"
         @cookie-auth="handleCookieAuth"
@@ -4609,6 +4631,7 @@ import {
   type OpenAIWSMode
 } from '@/utils/openaiWsMode'
 import OAuthAuthorizationFlow from './OAuthAuthorizationFlow.vue'
+import KiroOrganizationFields from './KiroOrganizationFields.vue'
 
 // Type for exposed OAuthAuthorizationFlow component
 // Note: defineExpose automatically unwraps refs, so we use the unwrapped types
@@ -4793,8 +4816,11 @@ const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_acco
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const apiKeyValue = ref('')
-const kiroAuthMethod = ref<'idc' | 'social'>('idc')
+const kiroAuthMethod = ref<'idc' | 'social' | 'organization'>('idc')
 const kiroEntryMethod = ref<'browser' | 'paste'>('browser')
+const kiroOrganizationInputMethod = ref<'email' | 'start_url'>('email')
+const kiroOrganizationEmail = ref('')
+const kiroOrganizationStartUrl = ref('')
 const kiroAccessToken = ref('')
 const kiroRefreshToken = ref('')
 const kiroClientId = ref('')
@@ -4803,13 +4829,14 @@ const kiroRegion = ref('us-east-1')
 const kiroDefaultProfileArn = 'arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX'
 const kiroProfileArn = ref(kiroDefaultProfileArn)
 
-const selectKiroAuthMethod = (method: 'idc' | 'social') => {
+const selectKiroAuthMethod = (method: 'idc' | 'social' | 'organization') => {
   const previous = kiroAuthMethod.value
   kiroAuthMethod.value = method
-  if (method === 'social' && previous === 'idc' && kiroProfileArn.value.trim() === kiroDefaultProfileArn) {
+  if (method === 'organization') kiroEntryMethod.value = 'browser'
+  if (method !== 'idc' && previous === 'idc' && kiroProfileArn.value.trim() === kiroDefaultProfileArn) {
     kiroProfileArn.value = ''
   }
-  if (method === 'idc' && previous === 'social' && !kiroProfileArn.value.trim()) {
+  if (method === 'idc' && previous !== 'idc' && !kiroProfileArn.value.trim()) {
     kiroProfileArn.value = kiroDefaultProfileArn
   }
 }
@@ -5557,11 +5584,35 @@ const kiroShowsManualCredentials = computed(
   () => form.platform === 'kiro' && !kiroUsesBrowserAuth.value
 )
 const kiroFormHint = computed(() => {
+  if (kiroUsesBrowserAuth.value && kiroAuthMethod.value === 'organization') return t('admin.accounts.kiro.organizationBrowserHint')
   if (kiroUsesBrowserAuth.value && kiroAuthMethod.value === 'social') return t('admin.accounts.kiro.socialBrowserHint')
   if (kiroUsesBrowserAuth.value) return t('admin.accounts.kiro.browserHint')
   if (kiroAuthMethod.value === 'social') return t('admin.accounts.kiro.socialHint')
   return t('admin.accounts.kiro.builderIdHint')
 })
+const kiroOAuthTextScope = computed(() => {
+  if (form.platform !== 'kiro') return ''
+  if (kiroAuthMethod.value === 'organization') return 'kiroOrganization'
+  if (kiroAuthMethod.value === 'social') return 'kiroSocial'
+  return ''
+})
+const kiroOAuthStatusMessage = computed(() => {
+  if (form.platform !== 'kiro' || kiroAuthMethod.value !== 'organization' || !kiroOAuth.isSecondLeg.value) return ''
+  return t('admin.accounts.oauth.kiroOrganization.secondLegNotice')
+})
+const validateKiroOrganization = (): boolean => {
+  if (kiroAuthMethod.value !== 'organization') return true
+  const identifier = kiroOrganizationInputMethod.value === 'email'
+    ? kiroOrganizationEmail.value.trim()
+    : kiroOrganizationStartUrl.value.trim()
+  if (identifier) return true
+  appStore.showError(t(
+    kiroOrganizationInputMethod.value === 'email'
+      ? 'admin.accounts.kiro.organizationEmailRequired'
+      : 'admin.accounts.kiro.organizationStartUrlRequired'
+  ))
+  return false
+}
 
 const isOAuthFlow = computed(() => {
   if (form.platform === 'kiro') {
@@ -6193,6 +6244,9 @@ const resetForm = () => {
   apiKeyValue.value = ''
   kiroAuthMethod.value = 'idc'
   kiroEntryMethod.value = 'browser'
+  kiroOrganizationInputMethod.value = 'email'
+  kiroOrganizationEmail.value = ''
+  kiroOrganizationStartUrl.value = ''
   kiroAccessToken.value = ''
   kiroRefreshToken.value = ''
   kiroClientId.value = ''
@@ -6556,6 +6610,7 @@ const handleSubmit = async () => {
       return
     }
     if (kiroUsesBrowserAuth.value) {
+      if (!validateKiroOrganization()) return
       step.value = 2
       return
     }
@@ -6923,10 +6978,17 @@ const handleGenerateUrl = async () => {
   } else if (form.platform === 'grok') {
     await grokOAuth.generateAuthUrl(form.proxy_id)
   } else if (form.platform === 'kiro') {
+    if (!validateKiroOrganization()) return
     await kiroOAuth.generateAuthUrl(
       form.proxy_id,
       kiroRegion.value,
-      kiroAuthMethod.value === 'social' ? 'social' : 'idc'
+      kiroAuthMethod.value,
+      kiroAuthMethod.value === 'organization'
+        ? {
+            email: kiroOrganizationInputMethod.value === 'email' ? kiroOrganizationEmail.value : '',
+            startUrl: kiroOrganizationInputMethod.value === 'start_url' ? kiroOrganizationStartUrl.value : ''
+          }
+        : undefined
     )
   } else {
     await oauth.generateAuthUrl(addMethod.value, form.proxy_id)
@@ -7911,14 +7973,16 @@ const handleKiroExchange = async (authCode: string) => {
   kiroOAuth.loading.value = true
   kiroOAuth.error.value = ''
   try {
+    const organization = kiroAuthMethod.value === 'organization'
     const stateFromInput = oauthFlowRef.value?.oauthState || ''
     const tokenInfo = await kiroOAuth.exchangeAuthCode({
-      code: authCode.trim(),
+      code: organization ? undefined : authCode.trim(),
+      callbackUrl: organization ? authCode.trim() : undefined,
       sessionId: kiroOAuth.sessionId.value,
-      state: stateFromInput || kiroOAuth.state.value,
+      state: organization ? undefined : stateFromInput || kiroOAuth.state.value,
       proxyId: form.proxy_id
     })
-    if (!tokenInfo) return
+    if (!tokenInfo || tokenInfo.authorization_url) return
     await createAccountAndFinish('kiro', 'oauth', kiroOAuth.buildCredentials(tokenInfo))
   } catch (error: any) {
     kiroOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')

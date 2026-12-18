@@ -661,6 +661,16 @@
             {{ oauthFollowSteps }}
           </p>
 
+          <div
+            v-if="statusMessage"
+            role="status"
+            data-testid="oauth-flow-status"
+            class="flex items-start gap-2 rounded-lg border border-cyan-300 bg-cyan-50 p-3 text-sm text-cyan-900 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-100"
+          >
+            <Icon name="infoCircle" size="sm" class="mt-0.5 flex-shrink-0" />
+            <span>{{ statusMessage }}</span>
+          </div>
+
           <!-- Step 1: Generate Auth URL -->
           <div
             class="rounded-lg border border-blue-300 bg-white/80 p-4 dark:border-blue-600 dark:bg-gray-800/80"
@@ -797,6 +807,17 @@
                 <p class="text-sm text-blue-700 dark:text-blue-300">
                   {{ oauthOpenUrlDesc }}
                 </p>
+                <a
+                  v-if="authUrl && preserveCallbackUrl"
+                  :href="authUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="open-portal-authorization-url"
+                  class="btn btn-secondary mt-3 inline-flex items-center gap-2 text-sm"
+                >
+                  <Icon name="externalLink" size="sm" />
+                  {{ t(getOAuthKey('openUrlAction')) }}
+                </a>
                 <!-- Local callback notice -->
                 <div
                   v-if="showLocalCallbackNotice"
@@ -936,6 +957,9 @@ interface Props {
    * Kiro Google sign-in uses kiroSocial; Builder ID keeps the platform default.
    */
   textScope?: string
+  /** Keep the full callback URL for two-leg Portal completion instead of extracting code. */
+  preserveCallbackUrl?: boolean
+  statusMessage?: string
   showProjectId?: boolean // New prop to control project ID visibility
 }
 
@@ -963,6 +987,8 @@ const props = withDefaults(defineProps<Props>(), {
   initialEmailPassword: '',
   platform: 'anthropic',
   textScope: '',
+  preserveCallbackUrl: false,
+  statusMessage: '',
   showProjectId: true
 })
 
@@ -1149,10 +1175,19 @@ watch(inputMethod, (newVal) => {
   emit('update:inputMethod', newVal)
 })
 
+watch(() => props.authUrl, (newUrl, previousUrl) => {
+  if (props.preserveCallbackUrl && newUrl !== previousUrl) {
+    // A leg-1 callback must not remain in the input after the server returns
+    // the leg-2 authorization URL. The session itself is retained by the parent.
+    authCodeInput.value = ''
+    oauthState.value = ''
+  }
+})
+
 // Auto-extract code from callback URL (OpenAI/Gemini/Antigravity/Grok)
 // e.g., http://localhost:8085/callback?code=xxx...&state=...
 watch(authCodeInput, (newVal) => {
-  if (!parsesCallbackURL.value) return
+  if (!parsesCallbackURL.value || props.preserveCallbackUrl) return
 
   const trimmed = newVal.trim()
   // Check if it looks like a URL with code parameter

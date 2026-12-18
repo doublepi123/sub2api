@@ -26,7 +26,7 @@ func bumpKiroGenerationSQL(extraExpression string) string {
 }
 
 func kiroStoredPrincipalChangedSQL(credentialsExpression string) string {
-	return `EXISTS (SELECT 1 FROM unnest(ARRAY['refresh_token', 'access_token', 'client_id', 'profile_arn', 'auth_method', 'provider']) AS principal(key)
+	return `EXISTS (SELECT 1 FROM unnest(ARRAY['refresh_token', 'access_token', 'client_id', 'profile_arn', 'auth_method', 'provider', 'token_endpoint', 'issuer_url', 'start_url']) AS principal(key)
 		WHERE btrim(COALESCE(credentials->>key, ''), E' \t\n\r') <> btrim(COALESCE((` + credentialsExpression + `)->>key, ''), E' \t\n\r')
 		AND (btrim(COALESCE(credentials->>key, ''), E' \t\n\r') <> '' OR COALESCE(extra, '{}'::jsonb) ? 'detected_model_catalog'))`
 }

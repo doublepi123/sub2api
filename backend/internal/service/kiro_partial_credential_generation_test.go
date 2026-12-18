@@ -38,7 +38,7 @@ func TestBumpKiroCredentialGeneration_FirstWriteWithExistingCatalog_Bumps(t *tes
 }
 
 func TestBumpKiroCredentialGeneration_PrincipalFields_Bumps(t *testing.T) {
-	for _, key := range []string{"refresh_token", "access_token", "client_id", "profile_arn", "auth_method", "provider"} {
+	for _, key := range []string{"refresh_token", "access_token", "client_id", "profile_arn", "auth_method", "provider", "token_endpoint", "issuer_url", "start_url"} {
 		for _, value := range []string{"new-principal", ""} {
 			t.Run(key+"/"+value, func(t *testing.T) {
 				// Given

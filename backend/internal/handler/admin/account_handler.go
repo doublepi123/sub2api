@@ -1681,7 +1681,7 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 			return
 		}
 		candidate := *existing
-		candidate.Credentials = service.MergeCredentials(existing.Credentials, req.Credentials)
+		candidate.Credentials = service.KiroReauthorizationCredentials(existing.Credentials, req.Credentials)
 		refreshed, refreshErr := h.kiroTokenRefresher.Refresh(ctx, &candidate)
 		if refreshErr != nil {
 			response.BadRequest(c, "Could not refresh the new Kiro authorization")

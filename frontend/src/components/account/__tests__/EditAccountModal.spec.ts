@@ -2235,6 +2235,57 @@ describe('EditAccountModal', () => {
     expect(credentials).not.toHaveProperty('client_id')
     expect(credentials).not.toHaveProperty('client_secret')
   })
+
+  it('preserves organization metadata without exposing or requiring external IdP secrets', async () => {
+    const account = {
+      ...buildKiroAccount(),
+      credentials: {
+        auth_method: 'external_idp',
+        provider: 'Okta',
+        region: 'eu-central-1',
+        email: 'person@example.com',
+        client_id: 'org-client',
+        token_endpoint: 'https://example.okta.com/oauth2/v1/token',
+        issuer_url: 'https://example.okta.com',
+        scopes: 'openid offline_access',
+        model_mapping: { 'kiro-model': 'kiro-model' }
+      },
+      credentials_status: {
+        has_access_token: true,
+        has_refresh_token: true,
+        has_client_id: true
+      }
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+
+    expect(wrapper.find('[data-testid="kiro-organization-account-hint"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="kiro-social-account-hint"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="edit-kiro-client-secret"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="edit-kiro-client-id"]').element.value).toBe('')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="edit-kiro-email"]').element.value).toBe('person@example.com')
+    expect(wrapper.get('[data-testid="edit-kiro-profile-arn"]').attributes('required')).toBeUndefined()
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    const credentials = updateAccountMock.mock.calls[0]?.[1]?.credentials
+    expect(credentials).toMatchObject({
+      auth_method: 'external_idp',
+      provider: 'Okta',
+      region: 'eu-central-1',
+      email: 'person@example.com',
+      client_id: 'org-client',
+      token_endpoint: 'https://example.okta.com/oauth2/v1/token',
+      issuer_url: 'https://example.okta.com',
+      scopes: 'openid offline_access',
+      model_mapping: { 'kiro-model': 'kiro-model' }
+    })
+    expect(credentials).not.toHaveProperty('access_token')
+    expect(credentials).not.toHaveProperty('refresh_token')
+    expect(credentials).not.toHaveProperty('client_secret')
+    expect(credentials).not.toHaveProperty('profile_arn')
+  })
 })
 
 describe('EditAccountModal OpenAI 自动使用重置卡', () => {

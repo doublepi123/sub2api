@@ -124,7 +124,7 @@
         </div>
       </div>
 
-      <div v-if="isKiro" class="flex rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
+      <div v-if="isKiro && !isKiroOrganizationAccount" class="flex rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
         <button
           type="button"
           data-testid="kiro-reauth-browser"
@@ -144,8 +144,16 @@
           {{ t('admin.accounts.kiro.pasteCredentials') }}
         </button>
       </div>
+      <KiroOrganizationFields
+        v-if="isKiro && isKiroOrganizationAccount"
+        id-prefix="kiro-reauth-organization"
+        v-model:input-method="kiroOrganizationInputMethod"
+        v-model:email="kiroOrganizationEmail"
+        v-model:start-url="kiroOrganizationStartUrl"
+        :disabled="currentLoading || Boolean(currentAuthUrl)"
+      />
       <form v-if="showKiroPasteForm" id="kiro-reauth-form" class="space-y-4" @submit.prevent="handleKiroReauth">
-        <p class="input-hint">{{ t(kiroUsesBuilderId ? 'admin.accounts.kiro.reauthBuilderHint' : 'admin.accounts.kiro.reauthSocialHint') }}</p>
+        <p class="input-hint">{{ t(kiroReauthHintKey) }}</p>
         <label class="block">
           <span class="input-label">{{ t('admin.accounts.kiro.refreshToken') }}</span>
           <input v-model="kiroRefreshToken" type="password" required autocomplete="new-password" class="input font-mono" />
@@ -179,7 +187,9 @@
         :allow-multiple="false"
         :method-label="t('admin.accounts.inputMethod')"
         :platform="oauthPlatform"
-        :text-scope="isKiro && !kiroUsesBuilderId ? 'kiroSocial' : ''"
+        :text-scope="kiroOAuthTextScope"
+        :preserve-callback-url="isKiro && isKiroOrganizationAccount"
+        :status-message="kiroOAuthStatusMessage"
         :show-project-id="isGemini && geminiOAuthType === 'code_assist'"
         :initial-input-method="grokInitialInputMethod"
         @generate-url="handleGenerateUrl"
@@ -259,9 +269,11 @@ import { useGrokOAuth } from '@/composables/useGrokOAuth'
 import { useKiroOAuth } from '@/composables/useKiroOAuth'
 import type { Account } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
+import { isKiroOrganizationCredentials } from '@/utils/kiroAuth'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import OAuthAuthorizationFlow from '@/components/account/OAuthAuthorizationFlow.vue'
+import KiroOrganizationFields from '@/components/account/KiroOrganizationFields.vue'
 
 // Type for exposed OAuthAuthorizationFlow component
 // Note: defineExpose automatically unwraps refs, so we use the unwrapped types
@@ -317,13 +329,38 @@ const kiroClientSecret = ref('')
 const kiroSubmitting = ref(false)
 const kiroError = ref('')
 const kiroReauthMode = ref<'browser' | 'paste'>('browser')
+const kiroOrganizationInputMethod = ref<'email' | 'start_url'>('email')
+const kiroOrganizationEmail = ref('')
+const kiroOrganizationStartUrl = ref('')
 const kiroUsesBuilderId = computed(() => {
   const method = props.account?.credentials?.auth_method
-  if (method === 'social' || method === 'google' || method === 'github') return false
+  if (method === 'social' || method === 'google' || method === 'github' || method === 'organization' || method === 'external_idp' || method === 'awsidc') return false
   const statuses = props.account?.credentials_status
   return method === 'idc' || method === 'builder_id' || method === 'builder-id' || method === 'builderid' || Boolean(statuses?.has_client_id || props.account?.credentials?.client_id)
 })
-const showKiroPasteForm = computed(() => isKiro.value && kiroReauthMode.value === 'paste')
+const isKiroOrganizationAccount = computed(() =>
+  isKiro.value && isKiroOrganizationCredentials(props.account?.credentials)
+)
+const kiroLoginMethod = computed<'idc' | 'social' | 'organization'>(() => {
+  if (isKiroOrganizationAccount.value) return 'organization'
+  return kiroUsesBuilderId.value ? 'idc' : 'social'
+})
+const kiroOAuthTextScope = computed(() => {
+  if (!isKiro.value) return ''
+  if (isKiroOrganizationAccount.value) return 'kiroOrganization'
+  return kiroUsesBuilderId.value ? '' : 'kiroSocial'
+})
+const kiroOAuthStatusMessage = computed(() => {
+  if (!isKiroOrganizationAccount.value || !kiroOAuth.isSecondLeg.value) return ''
+  return t('admin.accounts.oauth.kiroOrganization.secondLegNotice')
+})
+const kiroReauthHintKey = computed(() => {
+  if (isKiroOrganizationAccount.value) return 'admin.accounts.kiro.reauthOrganizationHint'
+  return kiroUsesBuilderId.value
+    ? 'admin.accounts.kiro.reauthBuilderHint'
+    : 'admin.accounts.kiro.reauthSocialHint'
+})
+const showKiroPasteForm = computed(() => isKiro.value && !isKiroOrganizationAccount.value && kiroReauthMode.value === 'paste')
 const oauthPlatform = computed(() => {
   if (isOpenAI.value) return 'openai'
   if (isGemini.value) return 'gemini'
@@ -335,6 +372,31 @@ const oauthPlatform = computed(() => {
 const canSubmitKiro = computed(() => Boolean(kiroRefreshToken.value.trim()) && !kiroSubmitting.value && (
   !kiroUsesBuilderId.value || Boolean(kiroClientId.value.trim()) === Boolean(kiroClientSecret.value.trim())
 ))
+
+const prefillKiroOrganization = () => {
+  const credentials = props.account?.credentials || {}
+  kiroOrganizationEmail.value = typeof credentials.email === 'string' ? credentials.email : ''
+  kiroOrganizationStartUrl.value = typeof credentials.start_url === 'string' ? credentials.start_url : ''
+  kiroOrganizationInputMethod.value = kiroOrganizationStartUrl.value.trim() ? 'start_url' : 'email'
+}
+
+// The account view normally opens after mount, but initializing here also covers
+// embedding this dialog in an initially-open state without losing saved details.
+if (props.show && isKiroOrganizationAccount.value) prefillKiroOrganization()
+
+const validateKiroOrganization = (): boolean => {
+  if (!isKiroOrganizationAccount.value) return true
+  const identifier = kiroOrganizationInputMethod.value === 'email'
+    ? kiroOrganizationEmail.value.trim()
+    : kiroOrganizationStartUrl.value.trim()
+  if (identifier) return true
+  appStore.showError(t(
+    kiroOrganizationInputMethod.value === 'email'
+      ? 'admin.accounts.kiro.organizationEmailRequired'
+      : 'admin.accounts.kiro.organizationStartUrlRequired'
+  ))
+  return false
+}
 
 const handleKiroReauth = async () => {
   const account = props.account
@@ -436,6 +498,7 @@ watch(
   () => props.show,
   (newVal) => {
     if (newVal && props.account) {
+      if (isKiroOrganizationAccount.value) prefillKiroOrganization()
       // Initialize addMethod based on current account type (Claude only)
       if (
         isAnthropic.value &&
@@ -465,6 +528,9 @@ const resetState = () => {
   kiroClientSecret.value = ''
   kiroError.value = ''
   kiroReauthMode.value = 'browser'
+  kiroOrganizationInputMethod.value = 'email'
+  kiroOrganizationEmail.value = ''
+  kiroOrganizationStartUrl.value = ''
   addMethod.value = 'oauth'
   geminiOAuthType.value = 'code_assist'
   claudeOAuth.resetState()
@@ -495,11 +561,18 @@ const handleGenerateUrl = async () => {
   } else if (isGrok.value) {
     await grokOAuth.generateAuthUrl(props.account.proxy_id)
   } else if (isKiro.value) {
+    if (!validateKiroOrganization()) return
     const region = props.account.credentials?.region
     await kiroOAuth.generateAuthUrl(
       props.account.proxy_id,
       typeof region === 'string' ? region : '',
-      kiroUsesBuilderId.value ? 'idc' : 'social'
+      kiroLoginMethod.value,
+      isKiroOrganizationAccount.value
+        ? {
+            email: kiroOrganizationInputMethod.value === 'email' ? kiroOrganizationEmail.value : '',
+            startUrl: kiroOrganizationInputMethod.value === 'start_url' ? kiroOrganizationStartUrl.value : ''
+          }
+        : undefined
     )
   } else {
     await claudeOAuth.generateAuthUrl(addMethod.value, props.account.proxy_id)
@@ -514,13 +587,15 @@ const handleExchangeCode = async () => {
 
   if (isKiro.value) {
     if (!kiroOAuth.sessionId.value) return
+    const organization = isKiroOrganizationAccount.value
     const tokenInfo = await kiroOAuth.exchangeAuthCode({
-      code: authCode.trim(),
+      code: organization ? undefined : authCode.trim(),
+      callbackUrl: organization ? authCode.trim() : undefined,
       sessionId: kiroOAuth.sessionId.value,
-      state: (oauthFlowRef.value?.oauthState || kiroOAuth.state.value || '').trim(),
+      state: organization ? undefined : (oauthFlowRef.value?.oauthState || kiroOAuth.state.value || '').trim(),
       proxyId: props.account.proxy_id
     })
-    if (!tokenInfo) return
+    if (!tokenInfo || tokenInfo.authorization_url) return
     try {
       const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
         type: 'oauth',

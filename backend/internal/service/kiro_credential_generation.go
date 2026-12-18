@@ -14,7 +14,7 @@ func bumpKiroCredentialGenerationOnPrincipalChange(account *Account, previous ma
 		return false
 	}
 	_, hasCatalog := account.Extra[kiroDetectedModelCatalogKey]
-	for _, key := range []string{"refresh_token", "access_token", "client_id", "profile_arn", "auth_method", "provider"} {
+	for _, key := range []string{"refresh_token", "access_token", "client_id", "profile_arn", "auth_method", "provider", "token_endpoint", "issuer_url", "start_url"} {
 		before, _ := previous[key].(string)
 		before = strings.TrimSpace(before)
 		if before != strings.TrimSpace(account.GetCredential(key)) && (before != "" || hasCatalog) {

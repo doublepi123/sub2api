@@ -19,16 +19,20 @@ type KiroGenerateAuthURLRequest struct {
 	ProxyID    *int64 `json:"proxy_id"`
 	Region     string `json:"region"`
 	AuthMethod string `json:"auth_method"`
+	Email      string `json:"email"`
+	StartURL   string `json:"start_url"`
 }
 
 type KiroExchangeCodeRequest struct {
-	SessionID string `json:"session_id" binding:"required"`
-	Code      string `json:"code" binding:"required"`
-	State     string `json:"state"`
-	ProxyID   *int64 `json:"proxy_id"`
+	SessionID        string `json:"session_id" binding:"required"`
+	Code             string `json:"code"`
+	State            string `json:"state"`
+	CallbackURL      string `json:"callback_url"`
+	CallbackURLCamel string `json:"callbackUrl"`
+	ProxyID          *int64 `json:"proxy_id"`
 }
 
-// GenerateAuthURL registers a Builder ID client and returns the authorize URL.
+// GenerateAuthURL registers a Builder ID client or builds a portal login URL.
 // POST /api/v1/admin/kiro/oauth/auth-url
 func (h *KiroOAuthHandler) GenerateAuthURL(c *gin.Context) {
 	if h == nil || h.kiroOAuthService == nil {
@@ -42,7 +46,13 @@ func (h *KiroOAuthHandler) GenerateAuthURL(c *gin.Context) {
 			return
 		}
 	}
-	result, err := h.kiroOAuthService.GenerateAuthURL(c.Request.Context(), req.ProxyID, req.Region, req.AuthMethod)
+	result, err := h.kiroOAuthService.GenerateAuthURLWithOptions(c.Request.Context(), &service.KiroOAuthStartOptions{
+		ProxyID:    req.ProxyID,
+		Region:     req.Region,
+		AuthMethod: req.AuthMethod,
+		Email:      req.Email,
+		StartURL:   req.StartURL,
+	})
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -50,7 +60,9 @@ func (h *KiroOAuthHandler) GenerateAuthURL(c *gin.Context) {
 	response.Success(c, result)
 }
 
-// ExchangeCode trades the pasted callback URL for Builder ID credentials.
+// ExchangeCode trades the pasted callback URL (or legacy code) for Kiro
+// credentials. Organization leg 1 returns an authorization_url and keeps the
+// same session_id; leg 2 completes the token exchange.
 // POST /api/v1/admin/kiro/oauth/exchange-code
 func (h *KiroOAuthHandler) ExchangeCode(c *gin.Context) {
 	if h == nil || h.kiroOAuthService == nil {
@@ -62,15 +74,20 @@ func (h *KiroOAuthHandler) ExchangeCode(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
-	tokenInfo, err := h.kiroOAuthService.ExchangeCode(c.Request.Context(), &service.KiroOAuthExchangeInput{
-		SessionID: req.SessionID,
-		Code:      req.Code,
-		State:     req.State,
-		ProxyID:   req.ProxyID,
+	callbackURL := req.CallbackURL
+	if callbackURL == "" {
+		callbackURL = req.CallbackURLCamel
+	}
+	result, err := h.kiroOAuthService.ExchangeCode(c.Request.Context(), &service.KiroOAuthExchangeInput{
+		SessionID:   req.SessionID,
+		Code:        req.Code,
+		State:       req.State,
+		CallbackURL: callbackURL,
+		ProxyID:     req.ProxyID,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, tokenInfo)
+	response.Success(c, result)
 }

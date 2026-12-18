@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -31,6 +32,16 @@ const (
 	// Nothing has to listen there; the operator copies the address bar.
 	SocialRedirectURI = "http://localhost:3128/oauth/callback"
 	SocialIDPGoogle   = "Google"
+
+	// PortalURL is the Kiro web portal used for organization/email login.
+	PortalURL = "https://app.kiro.dev"
+	// PortalRedirectURI is the loopback base the portal appends its callback
+	// path to. Nothing listens there; the operator copies the callback URL.
+	PortalRedirectURI = "http://localhost:3128"
+	// ExternalIDPRedirectURI is used for the external IdP leg-2 authorize call.
+	ExternalIDPRedirectURI = "http://localhost:3128/oauth/callback"
+	// AWSIDCRedirectURI is used for the AWS IAM Identity Center leg-2 call.
+	AWSIDCRedirectURI = "http://127.0.0.1:3128/oauth/callback"
 )
 
 var regionPattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
@@ -92,6 +103,30 @@ func NewRegisterClientRequest() RegisterClientRequest {
 	}
 }
 
+// NewRegisterClientRequestForIssuer builds the Builder ID/IAM Identity Center
+// authorization-code client registration for a custom start URL.
+func NewRegisterClientRequestForIssuer(startURL string) RegisterClientRequest {
+	req := NewRegisterClientRequest()
+	if issuer := strings.TrimSpace(startURL); issuer != "" {
+		req.IssuerURL = issuer
+	}
+	return req
+}
+
+// NewIDCAuthorizationCodeRegisterClientRequest registers a public client for
+// the Portal awsidc authorization-code + PKCE flow. Unlike the Builder ID
+// flow, only the loopback redirect URI used for leg 2 is registered.
+func NewIDCAuthorizationCodeRegisterClientRequest(startURL, redirectURI string) RegisterClientRequest {
+	return RegisterClientRequest{
+		ClientName:   BuilderIDClientName,
+		ClientType:   "public",
+		Scopes:       BuilderIDScopes(),
+		GrantTypes:   []string{"authorization_code", "refresh_token"},
+		RedirectUris: []string{strings.TrimSpace(redirectURI)},
+		IssuerURL:    strings.TrimSpace(startURL),
+	}
+}
+
 // AuthorizationCodeTokenRequest exchanges a Builder ID callback code.
 type AuthorizationCodeTokenRequest struct {
 	ClientID     string `json:"clientId"`
@@ -111,6 +146,216 @@ func NewAuthorizationCodeTokenRequest(clientID, clientSecret, code, redirectURI,
 		RedirectURI:  redirectURI,
 		CodeVerifier: codeVerifier,
 	}
+}
+
+// AuthCodeTokenRequest is the AWS SSO OIDC token body used by the Portal
+// awsidc leg-2 exchange (camelCase, like the Builder ID token request).
+type AuthCodeTokenRequest struct {
+	ClientID     string `json:"clientId"`
+	ClientSecret string `json:"clientSecret"`
+	GrantType    string `json:"grantType"`
+	Code         string `json:"code"`
+	RedirectURI  string `json:"redirectUri"`
+	CodeVerifier string `json:"codeVerifier"`
+}
+
+func NewIDCAuthorizationCodeTokenRequest(clientID, clientSecret, code, redirectURI, codeVerifier string) AuthCodeTokenRequest {
+	return AuthCodeTokenRequest{
+		ClientID:     strings.TrimSpace(clientID),
+		ClientSecret: clientSecret,
+		GrantType:    "authorization_code",
+		Code:         strings.TrimSpace(code),
+		RedirectURI:  strings.TrimSpace(redirectURI),
+		CodeVerifier: codeVerifier,
+	}
+}
+
+// ExternalIDPTokenResponse is the standard OAuth2 (snake_case) token response
+// returned by enterprise IdPs such as Microsoft Entra ID and Okta.
+type ExternalIDPTokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int64  `json:"expires_in"`
+}
+
+// BuildIDCAuthorizationURL returns the AWS SSO OIDC authorization-code + PKCE
+// authorize URL for the Portal awsidc leg 2.
+func BuildIDCAuthorizationURL(region, authorizationEndpoint, clientID, redirectURI, state, codeChallenge string) (string, error) {
+	region, err := NormalizeRegion(region)
+	if err != nil {
+		return "", err
+	}
+	base := strings.TrimSpace(authorizationEndpoint)
+	if base == "" {
+		base = OIDCAuthorizeURL(region)
+	}
+	clientID = strings.TrimSpace(clientID)
+	redirectURI = strings.TrimSpace(redirectURI)
+	state = strings.TrimSpace(state)
+	codeChallenge = strings.TrimSpace(codeChallenge)
+	if clientID == "" || redirectURI == "" || state == "" || codeChallenge == "" {
+		return "", fmt.Errorf("kiro IdC authorization URL is incomplete")
+	}
+	parsed, err := url.Parse(base)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", fmt.Errorf("kiro IdC authorization endpoint is invalid")
+	}
+	query := parsed.Query()
+	query.Set("response_type", "code")
+	query.Set("client_id", clientID)
+	query.Set("redirect_uri", redirectURI)
+	query.Set("scopes", strings.Join(BuilderIDScopes(), ","))
+	query.Set("state", state)
+	query.Set("code_challenge", codeChallenge)
+	query.Set("code_challenge_method", "S256")
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
+}
+
+// BuildPortalURL returns a Kiro web portal sign-in URL. The portal redirects
+// back to redirectURI (plus its callback path) with the OAuth code or an
+// organization descriptor.
+func BuildPortalURL(state, codeChallenge, redirectURI string) (string, error) {
+	state = strings.TrimSpace(state)
+	codeChallenge = strings.TrimSpace(codeChallenge)
+	redirectURI = strings.TrimSpace(redirectURI)
+	if redirectURI == "" {
+		redirectURI = PortalRedirectURI
+	}
+	if state == "" || codeChallenge == "" {
+		return "", fmt.Errorf("kiro portal authorization URL is incomplete")
+	}
+	query := url.Values{}
+	query.Set("state", state)
+	query.Set("code_challenge", codeChallenge)
+	query.Set("code_challenge_method", "S256")
+	query.Set("redirect_uri", redirectURI)
+	query.Set("redirect_from", "KiroIDE")
+	return PortalURL + "/signin?" + query.Encode(), nil
+}
+
+// BuildExternalIDPAuthorizeURL builds the OAuth2 authorization-code + PKCE URL
+// for an external IdP discovered from the portal callback.
+func BuildExternalIDPAuthorizeURL(authEndpoint, clientID, redirectURI, scopes, codeChallenge, state, loginHint string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(authEndpoint))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", fmt.Errorf("external IdP authorization endpoint is invalid")
+	}
+	clientID = strings.TrimSpace(clientID)
+	redirectURI = strings.TrimSpace(redirectURI)
+	state = strings.TrimSpace(state)
+	codeChallenge = strings.TrimSpace(codeChallenge)
+	if clientID == "" || redirectURI == "" || state == "" || codeChallenge == "" {
+		return "", fmt.Errorf("external IdP authorization URL is incomplete")
+	}
+	query := parsed.Query()
+	query.Set("client_id", clientID)
+	query.Set("response_type", "code")
+	query.Set("redirect_uri", redirectURI)
+	query.Set("scope", strings.TrimSpace(scopes))
+	query.Set("code_challenge", codeChallenge)
+	query.Set("code_challenge_method", "S256")
+	query.Set("response_mode", "query")
+	query.Set("state", state)
+	if hint := strings.TrimSpace(loginHint); hint != "" {
+		query.Set("login_hint", hint)
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
+}
+
+// ExternalIDPDiscoveryDoc is the subset of the OIDC discovery document needed
+// for the external IdP code flow.
+type ExternalIDPDiscoveryDoc struct {
+	AuthorizationEndpoint string `json:"authorization_endpoint"`
+	TokenEndpoint         string `json:"token_endpoint"`
+}
+
+// DiscoverExternalIDPEndpoints fetches and validates the external IdP OIDC
+// discovery document. Redirects are disabled by the supplied client and both
+// discovered endpoints must belong to the same allowlisted IdP family as the
+// issuer URL.
+func DiscoverExternalIDPEndpoints(ctx context.Context, client *http.Client, issuerURL string) (string, string, error) {
+	issuerFamily, err := ExternalIDPEndpointFamily(issuerURL)
+	if err != nil {
+		return "", "", fmt.Errorf("issuer_url rejected: %w", err)
+	}
+	if client == nil {
+		return "", "", fmt.Errorf("oidc discovery client is not configured")
+	}
+	docURL := strings.TrimRight(strings.TrimSpace(issuerURL), "/") + "/.well-known/openid-configuration"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, docURL, nil)
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Drain a bounded amount so keep-alive connections can be reused.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return "", "", fmt.Errorf("OIDC discovery request failed (HTTP %d)", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", "", err
+	}
+	var doc ExternalIDPDiscoveryDoc
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return "", "", fmt.Errorf("decode OIDC discovery document: %w", err)
+	}
+	authEndpoint := strings.TrimSpace(doc.AuthorizationEndpoint)
+	tokenEndpoint := strings.TrimSpace(doc.TokenEndpoint)
+	if authEndpoint == "" || tokenEndpoint == "" {
+		return "", "", fmt.Errorf("OIDC discovery document is missing authorization_endpoint or token_endpoint")
+	}
+	authFamily, err := ExternalIDPEndpointFamily(authEndpoint)
+	if err != nil {
+		return "", "", fmt.Errorf("authorization_endpoint rejected: %w", err)
+	}
+	tokenFamily, err := ExternalIDPEndpointFamily(tokenEndpoint)
+	if err != nil {
+		return "", "", fmt.Errorf("token_endpoint rejected: %w", err)
+	}
+	if authFamily != issuerFamily || tokenFamily != issuerFamily {
+		return "", "", fmt.Errorf("OIDC discovery endpoints do not belong to the issuer's IdP family")
+	}
+	return authEndpoint, tokenEndpoint, nil
+}
+
+// ExtractEmailFromJWT extracts a display email from an unsigned JWT
+// access_token. It is for display/metadata only and never used for auth.
+func ExtractEmailFromJWT(accessToken string) string {
+	parts := strings.Split(strings.TrimSpace(accessToken), ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	payload := parts[1]
+	decoded, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		decoded, err = base64.StdEncoding.DecodeString(payload)
+	}
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Email             string `json:"email"`
+		PreferredUsername string `json:"preferred_username"`
+		UPN               string `json:"upn"`
+		UniqueName        string `json:"unique_name"`
+	}
+	if err := json.Unmarshal(decoded, &claims); err != nil {
+		return ""
+	}
+	for _, candidate := range []string{claims.Email, claims.PreferredUsername, claims.UPN, claims.UniqueName} {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // BuildAuthorizationURL returns the AWS SSO OIDC authorize URL for a registered client.
@@ -238,6 +483,12 @@ func ListAvailableProfilesURL(region string) string {
 
 // NewListAvailableProfilesRequest asks CodeWhisperer for the Builder ID profile ARN.
 func NewListAvailableProfilesRequest(ctx context.Context, region, accessToken, machineID string) (*http.Request, error) {
+	return NewListAvailableProfilesRequestWithTokenType(ctx, region, accessToken, machineID, "")
+}
+
+// NewListAvailableProfilesRequestWithTokenType adds the tokentype header used
+// by enterprise IdP credentials (EXTERNAL_IDP).
+func NewListAvailableProfilesRequestWithTokenType(ctx context.Context, region, accessToken, machineID, tokenType string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ListAvailableProfilesURL(region), bytes.NewReader([]byte("{}")))
 	if err != nil {
 		return nil, err
@@ -250,6 +501,9 @@ func NewListAvailableProfilesRequest(ctx context.Context, region, accessToken, m
 	req.Header.Set("x-amzn-kiro-agent-mode", "vibe")
 	req.Header.Set("amz-sdk-invocation-id", uuid.NewString())
 	req.Header.Set("amz-sdk-request", "attempt=1; max=1")
+	if trimmed := strings.TrimSpace(tokenType); trimmed != "" {
+		req.Header.Set("tokentype", trimmed)
+	}
 	ApplyIDEHeaders(req.Header.Set, machineID)
 	return req, nil
 }

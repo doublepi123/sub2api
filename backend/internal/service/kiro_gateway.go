@@ -393,7 +393,7 @@ func (s *GatewayService) kiroAccessToken(ctx context.Context, account *Account, 
 	if !force && token != "" && strings.TrimSpace(account.GetCredential("refresh_token")) == "" {
 		return token, nil
 	}
-	if !force && token != "" && !kiroUsesSocialRefresh(account) &&
+	if !force && token != "" && !kiroUsesSocialRefresh(account) && !kiroUsesExternalIDPRefresh(account) &&
 		(strings.TrimSpace(account.GetCredential("client_id")) == "" || strings.TrimSpace(account.GetCredential("client_secret")) == "") {
 		return token, nil
 	}

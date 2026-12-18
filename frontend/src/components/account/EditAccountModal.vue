@@ -42,7 +42,14 @@
 
       <div v-if="account.platform === 'kiro'" class="space-y-4">
         <div
-          v-if="isKiroSocialAccount"
+          v-if="isKiroOrganizationAccount"
+          class="rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-xs text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950/20 dark:text-cyan-200"
+          data-testid="kiro-organization-account-hint"
+        >
+          {{ t('admin.accounts.kiro.organizationAccountHint') }}
+        </div>
+        <div
+          v-else-if="isKiroSocialAccount"
           class="rounded-lg bg-blue-50 p-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300"
           data-testid="kiro-social-account-hint"
         >
@@ -73,42 +80,48 @@
               :placeholder="t('admin.accounts.leaveEmptyToKeep')"
             />
           </div>
-          <template v-if="!isKiroSocialAccount">
-            <div>
-              <label class="input-label">{{ t('admin.accounts.kiro.clientId') }}</label>
-              <input
-                v-model="editKiroClientId"
-                data-testid="edit-kiro-client-id"
-                type="password"
-                class="input font-mono"
-                autocomplete="new-password"
-                data-1p-ignore
-                :placeholder="t('admin.accounts.leaveEmptyToKeep')"
-              />
-            </div>
-            <div>
-              <label class="input-label">{{ t('admin.accounts.kiro.clientSecret') }}</label>
-              <input
-                v-model="editKiroClientSecret"
-                data-testid="edit-kiro-client-secret"
-                type="password"
-                class="input font-mono"
-                autocomplete="new-password"
-                data-1p-ignore
-                :placeholder="t('admin.accounts.leaveEmptyToKeep')"
-              />
-            </div>
-          </template>
+          <div v-if="!isKiroSocialAccount">
+            <label class="input-label">{{ t('admin.accounts.kiro.clientId') }}</label>
+            <input
+              v-model="editKiroClientId"
+              data-testid="edit-kiro-client-id"
+              type="password"
+              class="input font-mono"
+              autocomplete="new-password"
+              data-1p-ignore
+              :placeholder="t('admin.accounts.leaveEmptyToKeep')"
+            />
+          </div>
+          <div v-if="!isKiroSocialAccount && !isKiroExternalIdpAccount">
+            <label class="input-label">{{ t('admin.accounts.kiro.clientSecret') }}</label>
+            <input
+              v-model="editKiroClientSecret"
+              data-testid="edit-kiro-client-secret"
+              type="password"
+              class="input font-mono"
+              autocomplete="new-password"
+              data-1p-ignore
+              :placeholder="t('admin.accounts.leaveEmptyToKeep')"
+            />
+          </div>
+          <div v-if="isKiroOrganizationAccount">
+            <label class="input-label">{{ t('admin.accounts.kiro.organizationEmailOptional') }}</label>
+            <input v-model="editKiroEmail" data-testid="edit-kiro-email" type="email" autocomplete="username" class="input" />
+          </div>
+          <div v-if="isKiroOrganizationAccount">
+            <label class="input-label">{{ t('admin.accounts.kiro.organizationStartUrlOptional') }}</label>
+            <input v-model="editKiroStartUrl" data-testid="edit-kiro-start-url" type="url" autocomplete="off" spellcheck="false" class="input font-mono text-sm" />
+          </div>
           <div>
             <label class="input-label">{{ t('admin.accounts.kiro.region') }}</label>
             <input v-model="editKiroRegion" data-testid="edit-kiro-region" type="text" required class="input font-mono" />
           </div>
           <div>
             <label class="input-label">{{ t('admin.accounts.kiro.profileArn') }}</label>
-            <input v-model="editKiroProfileArn" data-testid="edit-kiro-profile-arn" type="text" :required="!isKiroSocialAccount" class="input font-mono" />
+            <input v-model="editKiroProfileArn" data-testid="edit-kiro-profile-arn" type="text" :required="!isKiroSocialAccount && !isKiroOrganizationAccount" class="input font-mono" />
           </div>
         </div>
-        <p class="input-hint">{{ isKiroSocialAccount ? t('admin.accounts.kiro.socialHint') : t('admin.accounts.kiro.editSecretsHint') }}</p>
+        <p class="input-hint">{{ isKiroOrganizationAccount ? t('admin.accounts.kiro.organizationEditHint') : isKiroSocialAccount ? t('admin.accounts.kiro.socialHint') : t('admin.accounts.kiro.editSecretsHint') }}</p>
 
         <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
           <div class="flex items-center justify-between gap-4">
@@ -3678,6 +3691,7 @@ import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
+import { isKiroExternalIdpCredentials, isKiroOrganizationCredentials } from '@/utils/kiroAuth'
 import type {
   Account,
   Proxy,
@@ -3959,9 +3973,17 @@ const editKiroClientId = ref('')
 const editKiroClientSecret = ref('')
 const editKiroRegion = ref('us-east-1')
 const editKiroProfileArn = ref('arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX')
+const editKiroEmail = ref('')
+const editKiroStartUrl = ref('')
 
+const isKiroOrganizationAccount = computed(() =>
+  props.account?.platform === 'kiro' && isKiroOrganizationCredentials(props.account.credentials)
+)
+const isKiroExternalIdpAccount = computed(() =>
+  isKiroOrganizationAccount.value && isKiroExternalIdpCredentials(props.account?.credentials)
+)
 const isKiroSocialAccount = computed(() => {
-  if (props.account?.platform !== 'kiro') return false
+  if (props.account?.platform !== 'kiro' || isKiroOrganizationAccount.value) return false
   const creds = props.account?.credentials as Record<string, unknown> | undefined
   const authMethod = String(creds?.auth_method || '').toLowerCase()
   if (authMethod === 'social' || authMethod === 'google' || authMethod === 'github') {
@@ -5083,7 +5105,11 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   editKiroRegion.value = typeof credentials?.region === 'string' ? credentials.region : 'us-east-1'
   editKiroProfileArn.value = typeof credentials?.profile_arn === 'string'
     ? credentials.profile_arn
-    : 'arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX'
+    : isKiroOrganizationAccount.value || isKiroSocialAccount.value
+      ? ''
+      : 'arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX'
+  editKiroEmail.value = typeof credentials?.email === 'string' ? credentials.email : ''
+  editKiroStartUrl.value = typeof credentials?.start_url === 'string' ? credentials.start_url : ''
   interceptWarmupRequests.value = credentials?.intercept_warmup_requests === true
   autoPauseOnExpired.value = newAccount.auto_pause_on_expired === true
   editVertexProjectId.value = ''
@@ -6248,6 +6274,14 @@ const handleSubmit = async () => {
       if (editKiroRefreshToken.value.trim()) newCredentials.refresh_token = editKiroRefreshToken.value.trim()
       if (editKiroClientId.value.trim()) newCredentials.client_id = editKiroClientId.value.trim()
       if (editKiroClientSecret.value.trim()) newCredentials.client_secret = editKiroClientSecret.value.trim()
+      if (isKiroOrganizationAccount.value) {
+        const email = editKiroEmail.value.trim()
+        const startUrl = editKiroStartUrl.value.trim()
+        if (email) newCredentials.email = email
+        else delete newCredentials.email
+        if (startUrl) newCredentials.start_url = startUrl
+        else delete newCredentials.start_url
+      }
       updatePayload.credentials = newCredentials
 
       // 后端以 JSONB `||` 合并 extra，省略键不会删除旧值，因此 '' 也必须显式落键，

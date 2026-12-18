@@ -96,6 +96,8 @@ const OAuthAuthorizationFlowStub = defineComponent({
     showCodexPatOption: Boolean,
     initialInputMethod: String,
     textScope: String,
+    preserveCallbackUrl: Boolean,
+    statusMessage: String,
   },
   data: () => ({ inputMethod: 'manual' }),
   emits: ['import-codex-session', 'import-codex-pat', 'validate-refresh-token'],
@@ -1216,6 +1218,25 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(createAccountMock).not.toHaveBeenCalled()
     expect(wrapper.findComponent({ name: 'OAuthAuthorizationFlow' }).exists()).toBe(true)
     expect(wrapper.getComponent({ name: 'OAuthAuthorizationFlow' }).props('textScope')).toBe('kiroSocial')
+  })
+
+  it('collects a work email or Start URL for two-leg organization Portal login', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'Kiro')
+    await wrapper.get('[data-testid="kiro-auth-method-organization"]').trigger('click')
+
+    expect(wrapper.find('[data-testid="kiro-entry-paste"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="kiro-organization-email"]').setValue('person@example.com')
+    await wrapper.get('[data-testid="kiro-organization-method-start-url"]').trigger('click')
+    await wrapper.get('[data-testid="kiro-organization-start-url"]').setValue('https://example.awsapps.com/start')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('Kiro Organization')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock).not.toHaveBeenCalled()
+    const flow = wrapper.getComponent({ name: 'OAuthAuthorizationFlow' })
+    expect(flow.props('textScope')).toBe('kiroOrganization')
+    expect(flow.props('preserveCallbackUrl')).toBe(true)
   })
 })
 
