@@ -200,7 +200,7 @@ func encodeHistoryTurn(item turn, model string) any {
 
 func assistantContent(item turn) string {
 	if (len(item.ToolUses) > 0 || item.DroppedReasoning || item.ReasoningContent != nil) && strings.TrimSpace(item.Text) == "" {
-		return "."
+		return ""
 	}
 	return nonEmpty(item.Text)
 }

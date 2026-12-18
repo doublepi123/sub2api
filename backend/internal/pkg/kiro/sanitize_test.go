@@ -39,7 +39,7 @@ func TestBuildRequestSanitizesLeakedCrossModelThoughtFromAssistantHistory(t *tes
 	require.Len(t, history, 4)
 
 	firstAssistant := requireMap(t, requireMap(t, history[1])["assistantResponseMessage"])
-	require.Equal(t, ".", firstAssistant["content"])
+	require.Equal(t, "", firstAssistant["content"])
 	require.Len(t, firstAssistant["toolUses"], 1)
 
 	toolTurn := requireMap(t, requireMap(t, history[2])["userInputMessage"])

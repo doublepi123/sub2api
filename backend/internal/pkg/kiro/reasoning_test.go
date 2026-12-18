@@ -153,11 +153,11 @@ func TestBuildRequestHistoryReasoningContentNeverLeaksThinkingTags(t *testing.T)
 		history := requireSlice(t, requireMap(t, got["conversationState"])["history"])
 
 		a1 := requireMap(t, requireMap(t, history[1])["assistantResponseMessage"])
-		require.Equal(t, ".", a1["content"])
+		require.Equal(t, "", a1["content"])
 		require.Equal(t, map[string]any{"redactedContent": "c2VjcmV0"}, a1["reasoningContent"])
 
 		a2 := requireMap(t, requireMap(t, history[3])["assistantResponseMessage"])
-		require.Equal(t, ".", a2["content"])
+		require.Equal(t, "", a2["content"])
 		require.NotContains(t, a2, "reasoningContent")
 
 		a3 := requireMap(t, requireMap(t, history[5])["assistantResponseMessage"])
@@ -199,7 +199,7 @@ func TestBuildRequestHistoryReasoningContentNeverLeaksThinkingTags(t *testing.T)
 		require.NotContains(t, oldAssistant, "reasoningContent")
 
 		activeAssistant := requireMap(t, requireMap(t, history[3])["assistantResponseMessage"])
-		require.Equal(t, ".", activeAssistant["content"])
+		require.Equal(t, "", activeAssistant["content"])
 		require.Equal(t, map[string]any{
 			"reasoningText": map[string]any{"text": "active_plan", "signature": "sig_active"},
 		}, activeAssistant["reasoningContent"])
