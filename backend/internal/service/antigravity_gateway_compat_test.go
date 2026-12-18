@@ -593,6 +593,7 @@ func TestAntigravityCompatRejectsUnsupportedAccountType(t *testing.T) {
 }
 
 func TestBuildAntigravityCompatGeminiBody_BillingHeader(t *testing.T) {
+	t.Setenv(antigravitySystemInContentsEnv, "off")
 	const header = "x-anthropic-billing-header: cch=abc;"
 	svc := &AntigravityGatewayService{}
 	for _, tail := range []string{"x-anthropic-billing-header:value", "  Hello"} {
