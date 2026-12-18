@@ -130,12 +130,14 @@ func TestModelCatalogSupportedEfforts_NormalizedLookupAndJSONShape(t *testing.T)
 	models, ok := wire["models"].([]any)
 	require.True(t, ok)
 	require.Len(t, models, 2)
-	first := models[0].(map[string]any)
+	first, ok := models[0].(map[string]any)
+	require.True(t, ok)
 	require.Equal(t, "claude-sonnet-5.5", first["model_id"])
 	require.Equal(t, []any{"low", "high"}, first["supported_efforts"])
 	_, hasRate := first["rate_multiplier"]
 	require.False(t, hasRate)
-	second := models[1].(map[string]any)
+	second, ok := models[1].(map[string]any)
+	require.True(t, ok)
 	_, hasEfforts := second["supported_efforts"]
 	require.False(t, hasEfforts)
 }

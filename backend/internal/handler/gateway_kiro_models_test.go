@@ -21,7 +21,11 @@ func kiroHandlerScopeFingerprint(region string) string {
 func kiroHandlerCatalog(scope string, models []map[string]any) map[string]any {
 	ids := make([]string, 0, len(models))
 	for _, model := range models {
-		ids = append(ids, model["model_id"].(string))
+		id, ok := model["model_id"].(string)
+		if !ok {
+			panic("kiroHandlerCatalog: model_id must be a string")
+		}
+		ids = append(ids, id)
 	}
 	return map[string]any{
 		"schema_version":    kiro.CatalogSchemaVersion,
@@ -73,7 +77,8 @@ func TestGatewayModelsKiroExposesMetadataAndMerges(t *testing.T) {
 			{"model_id": "claude-sonnet-5.5", "rate_multiplier": 8, "rate_unit": "Expired"},
 		})},
 	}
-	expiredCatalog := expired.Extra["detected_model_catalog"].(map[string]any)
+	expiredCatalog, ok := expired.Extra["detected_model_catalog"].(map[string]any)
+	require.True(t, ok)
 	expiredCatalog["last_success_at"] = time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)
 	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{
 		groupID: {account1, account2, stale, expired},
@@ -92,7 +97,9 @@ func TestGatewayModelsKiroExposesMetadataAndMerges(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
 	byID := make(map[string]map[string]any, len(response.Data))
 	for _, item := range response.Data {
-		byID[item["id"].(string)] = item
+		id, ok := item["id"].(string)
+		require.True(t, ok)
+		byID[id] = item
 	}
 	sonnet := byID["claude-sonnet-5.5"]
 	require.NotNil(t, sonnet)

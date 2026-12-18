@@ -267,7 +267,6 @@ type kiroCompletedCallback struct {
 	scopes                string
 	startURL              string
 	region                string
-	email                 string
 }
 
 type kiroTokenResponse struct {

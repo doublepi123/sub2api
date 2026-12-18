@@ -52,7 +52,9 @@ func TestAccountHandlerGetAvailableModels_KiroExposesCatalogMetadata(t *testing.
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	byID := make(map[string]map[string]any, len(resp.Data))
 	for _, item := range resp.Data {
-		byID[item["id"].(string)] = item
+		id, ok := item["id"].(string)
+		require.True(t, ok)
+		byID[id] = item
 	}
 	sonnet := byID["claude-sonnet-5.5"]
 	require.NotNil(t, sonnet)
