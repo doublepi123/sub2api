@@ -62,8 +62,7 @@ func refreshKiroCredentials(ctx context.Context, account *Account, upstream HTTP
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= http.StatusBadRequest {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("refresh kiro token: upstream status %d", resp.StatusCode)
+		return nil, kiroRefreshHTTPError(resp)
 	}
 	var result struct {
 		AccessToken  string `json:"accessToken"`

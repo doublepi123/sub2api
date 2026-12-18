@@ -395,6 +395,18 @@ func (s *GatewayService) kiroAccessToken(ctx context.Context, account *Account, 
 	}
 	credentials, err := refreshKiroCredentials(ctx, account, s.httpUpstream, s.tlsFPProfileService)
 	if err != nil {
+		if s.accountRepo != nil && isNonRetryableRefreshError(err) {
+			// A background worker may have rotated the refresh token meanwhile.
+			current, readErr := s.accountRepo.GetByID(ctx, account.ID)
+			if readErr != nil {
+				return "", errors.Join(err, fmt.Errorf("check kiro credentials: %w", readErr))
+			}
+			if current != nil && current.GetCredential("refresh_token") == account.GetCredential("refresh_token") {
+				if setErr := s.accountRepo.SetError(ctx, account.ID, "Kiro re-login required: "+err.Error()); setErr != nil {
+					return "", errors.Join(err, fmt.Errorf("record kiro refresh failure: %w", setErr))
+				}
+			}
+		}
 		return "", err
 	}
 	if err := persistAccountCredentials(ctx, s.accountRepo, account, credentials); err != nil {
