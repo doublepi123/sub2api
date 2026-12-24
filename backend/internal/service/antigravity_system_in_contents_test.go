@@ -5,7 +5,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -41,7 +40,7 @@ func forwardWithClientSystem(t *testing.T, protocol, model string) []byte {
 	upstream := &queuedHTTPUpstreamStub{
 		responses: []*http.Response{antigravityCompatSuccessResponse()},
 		onCall: func(req *http.Request, _ *queuedHTTPUpstreamStub) {
-			forwarded, err = io.ReadAll(req.Body)
+			forwarded, err = readUpstreamRequestBody(req)
 			require.NoError(t, err)
 		},
 	}
