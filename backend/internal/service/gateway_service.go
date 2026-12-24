@@ -218,6 +218,12 @@ func anthropicStreamEventIsTerminal(eventName, data string) bool {
 	return gjson.Get(trimmed, "type").String() == "message_stop"
 }
 
+// anthropicStreamDataIsPing reports whether an Anthropic SSE data payload is a
+// ping event, which only keeps the connection alive and carries no output.
+func anthropicStreamDataIsPing(data string) bool {
+	return gjson.Get(data, "type").String() == "ping"
+}
+
 func cloneStringSlice(src []string) []string {
 	if len(src) == 0 {
 		return nil
@@ -769,6 +775,8 @@ type ForwardResult struct {
 
 	// 图片生成计费字段（图片生成模型使用）
 	ImageCount int // 生成的图片数量
+	// Gemini 的 ImageCount 可来自模型名兜底，只有实际返回图片时才检查用量明细。
+	geminiImageOutputObserved bool
 	// ImageEndpoint 标记请求来自专用图片端点（/v1/images/*、图片模型端点）。
 	// 分组 image_count_billing 开关只对这类请求生效，混合的 Responses/Chat/WS
 	// 请求带图片工具时仍按 token 计费。
@@ -858,6 +866,9 @@ type UpstreamFailoverError struct {
 	// account over a fresh connection; the reset is not an account failure and
 	// must not trigger sticky-session escape or a schedule-result failure.
 	ConnectionResetBeforeOutput bool
+	// streamUsageLimitReached 标记流内 usage_limit_reached：账号未消耗同账号重试窗口
+	// 就直接切换，因此换号只受常规切换上限约束，不受 OAuth 429 的账号数上限约束。
+	streamUsageLimitReached bool
 }
 
 func (e *UpstreamFailoverError) Error() string {
@@ -1827,11 +1838,12 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 				modelSet[model] = struct{}{}
 				hasAnyMapping = true
 			}
-		} else if acc.IsOllamaCloud() {
-			// ollama_cloud 空 mapping：extra.allowed_models 清单即公开模型
-			// 列表（空映射下公开名=出站名）；无清单（deny-all）账号不贡献
-			// 任何模型名，与 IsModelSupported 的运行时白名单语义一致。
-			if allowed := ollamaCloudOutboundModelNames(&acc); len(allowed) > 0 {
+		} else if acc.IsSystemOneCapable() {
+			// System One 账号（TypeSafe / Ollama Cloud）空 mapping：
+			// extra.allowed_models 清单即公开模型列表（空映射下公开名=出站名）；
+			// 无清单账号不贡献任何模型名，与 IsModelSupported 的运行时语义一致
+			// （TypeSafe 由 admin handler 回落到 jev-latest，Ollama Cloud deny-all）。
+			if allowed := acc.GetConfiguredAllowedModels(); len(allowed) > 0 {
 				hasAnyMapping = true
 				for _, model := range allowed {
 					modelSet[model] = struct{}{}
